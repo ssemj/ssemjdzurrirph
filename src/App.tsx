@@ -2,14 +2,19 @@ import { db } from "./firebaseConfig";
 
 import { collection, addDoc, serverTimestamp, getDocs, query, where, orderBy, limit, doc, setDoc, writeBatch } from "firebase/firestore";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { UserProfile, UserRole, ERPHData, ERPHStatus, MasterData, Resource, WeeklyBundle, AppNotification, ScheduleSlot, DskpDocument, AcademicCalendar, RptDocument, TeacherTimetable, PdpcException } from './types';
+import { UserProfile, UserRole, ERPHData, ERPHStatus, MasterData, Resource, WeeklyBundle, AppNotification, ScheduleSlot, DskpDocument, AcademicCalendar, RptDocument, TeacherTimetable, PdpcException, BankRphDocument } from './types';
 import { loadTimetable, saveTimetable, DEFAULT_AUTOPILOT } from './services/timetableService';
 import { loadAllRpt } from './services/rptService';
+import { loadAllBank } from './services/bankService';
+import { loadActiveYear, useActiveYear, filterErphsByYear, filterBundlesByYear, pickDocsForYear } from './services/yearService';
+import { engineOf } from './services/autoRphGenerate';
+import { ObservationDoc, loadObservations, saveObservation, deleteObservation, overlayObservations } from './services/observationService';
 import { BundleReviewDoc, loadBundleReviews, loadSignatures, overlayBundles, overlayErphs, parseRphIds, reviewBundlesFs, saveSubmissionFs, cancelBundleFs, dedupeBundles, weekNumOf, isBundleReviewed } from './services/reviewService';
 import { runAutoRph } from './services/autoRphRunner';
 import { dayNameOf as dayNameOfDate, autoErphId as autoErphIdOf } from './services/autoRphCore';
 import { getGeminiKey } from './services/geminiService';
-import { loadFirebaseTeachers, saveFirebaseTeacher, deleteFirebaseTeacher, toRegistryRow, NewTeacher } from './services/teacherService';
+import { isFirebaseOnly, gasFetch, ensureActiveYear, loadCloudFromFirebase, saveMasterDataFs, updateTeacherProfileFs } from './services/cloudService';
+import { loadFirebaseTeachers, saveFirebaseTeacher, deleteFirebaseTeacher, markTeacherMoved, isMoved, toRegistryRow, NewTeacher, loadRegistryScriptUrl, pushTeacherToSheet } from './services/teacherService';
 import { loadExceptions, saveException, deleteException, generateExceptionReflection } from './services/pdpcService';
 import { exceptionFor, classSizeKey } from './services/autoRphCore';
 import { loadClassSizes, saveClassSize, ClassSize } from './services/classSizeService';
@@ -123,6 +128,16 @@ const App: React.FC = () => {
 
   // ===== RPH AUTOMATIK: Jadual (Firestore timetables/{id}) + RPT (Firestore rpt) =====
   const [rptDocs, setRptDocs] = useState<RptDocument[]>([]);
+  // ===== TAHUN PERSEKOLAHAN AKTIF (Admin pilih sekali) + DATABASE SSEMJ (Bank RPH) =====
+  const { activeYear, viewYear, isArchive } = useActiveYear();
+  const [bankDocs, setBankDocs] = useState<BankRphDocument[]>([]);
+  const reloadBank = useCallback(async () => {
+    try { setBankDocs(await loadAllBank()); } catch (e) { console.warn('Gagal memuatkan Bank RPH:', e); }
+  }, []);
+  // RPT & Bank RPH bagi tahun aktif (dokumen tahun lepas digunakan sebagai sandaran sehingga yang baharu dimuat naik)
+  const rptForYear = useMemo(() => pickDocsForYear(rptDocs, activeYear), [rptDocs, activeYear]);
+  const bankForYear = useMemo(() => pickDocsForYear(bankDocs, activeYear), [bankDocs, activeYear]);
+  const yearErphs = useMemo(() => filterErphsByYear(allErphs, viewYear), [allErphs, viewYear]);
   const [timetable, setTimetable] = useState<TeacherTimetable | null>(null);
   const [centerTab, setCenterTab] = useState<CenterTab>('JADUAL');
   const [autoRun, setAutoRun] = useState<AutoRunState>({ running: false, message: '', done: 0, total: 0 });
@@ -153,6 +168,18 @@ const App: React.FC = () => {
       setOverlayTick(t => t + 1);
     } catch (e) { console.warn('Gagal memuatkan semakan Firebase:', e); }
   }, []);
+  // ===== PENCERAPAN (Firestore observations) — ulasan & tandatangan pemantau =====
+  const [observations, setObservations] = useState<ObservationDoc[]>([]);
+  const [obsSigs, setObsSigs] = useState<Record<string, string>>({});
+  const [pencerapanTarget, setPencerapanTarget] = useState<string | null>(null);
+  const reloadObservations = useCallback(async (u: UserProfile | null) => {
+    if (!u) return;
+    try {
+      const list = await loadObservations(u.role === UserRole.ADMIN ? {} : { teacherId: u.id });
+      setObsSigs(await loadSignatures(list.map(o => o.signatureId)));
+      setObservations(list);
+    } catch (e) { console.warn('Gagal memuatkan rekod pencerapan:', e); }
+  }, []);
   const reloadRpt = useCallback(async () => {
     try { setRptDocs(await loadAllRpt()); } catch (e) { console.warn('Gagal memuatkan RPT:', e); }
   }, []);
@@ -161,7 +188,7 @@ const App: React.FC = () => {
     if (!user) return;
     setSyncStatus('SYNCING');
     try {
-      await fetch(GAS_WEB_APP_URL, {
+      await gasFetch(GAS_WEB_APP_URL, {
         method: 'POST',
         mode: 'no-cors',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -200,7 +227,11 @@ const App: React.FC = () => {
   useEffect(() => { reloadFsTeachers(); }, [reloadFsTeachers]);
   const registrySource = useMemo(() => {
     const logins = new Set(allRegisteredTeachers.map((t: any) => String(t.login || t.loginid || t.login_id || t.id || t["LOGIN ID"] || t["Login ID"] || t["ID"] || t["LOGIN"] || "").trim().toLowerCase()));
-    return [...allRegisteredTeachers, ...fsTeachers.filter(t => !logins.has(t.login.trim().toLowerCase())).map(toRegistryRow)];
+    // Guru BERPINDAH (ditanda Admin di Firebase) tidak boleh log masuk & tidak disenaraikan
+    const moved = new Set(fsTeachers.filter(isMoved).map(t => t.login.trim().toLowerCase()));
+    const loginOfRow = (t: any) => String(t.login || t.loginid || t.login_id || t.id || t["LOGIN ID"] || t["Login ID"] || t["ID"] || t["LOGIN"] || "").trim().toLowerCase();
+    return [...allRegisteredTeachers.filter((t: any) => !moved.has(loginOfRow(t))),
+      ...fsTeachers.filter(t => !isMoved(t) && !logins.has(t.login.trim().toLowerCase())).map(toRegistryRow)];
   }, [allRegisteredTeachers, fsTeachers]);
 
   const allTeachers = useMemo(() => {
@@ -253,6 +284,7 @@ const App: React.FC = () => {
             login: loginId,
             ic: teacher.ic || teacher.no_ic || teacher["NO IC"] || "",
             designation: teacher.designation || teacher.jawatan || "Guru",
+            password: String(teacher.password || teacher["KATA LALUAN"] || '').trim(),
             subjects: teacher.subjects || [],
             email: teacher.email || teacher.emel || "",
             phone: teacher.phone || teacher.no_tel || "",
@@ -386,6 +418,8 @@ const App: React.FC = () => {
     try {
       // --- START FIREBASE INJECTION (READ PANTAS) ---
       let fbRecords: ERPHData[] = [];
+      await ensureActiveYear();
+      const fbOnly = isFirebaseOnly();   // tahun ≥ 2027 → Google Sheet lama tidak digunakan
       if (user) {
         try {
           // Cari 30 rekod RPH terbaru milik cikgu dari Firebase
@@ -393,7 +427,7 @@ const App: React.FC = () => {
             collection(db, "erph_records"), 
             where("teacherId", "==", user.id),
             orderBy("createdAt", "desc"),
-            limit(500)
+            limit(fbOnly ? 3000 : 500)
           );
           const snapshot = await getDocs(q);
           const fbData = snapshot.docs.map(doc => ({ ...doc.data() } as ERPHData));
@@ -412,8 +446,10 @@ const App: React.FC = () => {
       }
       // --- END FIREBASE INJECTION ---
 
-      const data = await fetchRobust(GAS_WEB_APP_URL);
-      const secondaryData = await fetchRobust(SECONDARY_GAS_URL).catch(() => null);
+      const data: any = fbOnly
+        ? await loadCloudFromFirebase({ isAdmin: user?.role === UserRole.ADMIN, userId: user?.id })
+        : await fetchRobust(GAS_WEB_APP_URL);
+      const secondaryData = fbOnly ? null : await fetchRobust(SECONDARY_GAS_URL).catch(() => null);
 
       if (data && data.status === "success") {
         if (data.masterData) {
@@ -467,7 +503,9 @@ const App: React.FC = () => {
             }
           }
         };
-        scanForRegistry(data);
+        if (fbOnly) {
+          registry = data.userRegistry || [];   // Firebase teachers (gagal dimuat → kekalkan senarai cache)
+        } else scanForRegistry(data);
 
         if (registry && registry.length > 0) {
           setAllRegisteredTeachers(registry);
@@ -609,8 +647,14 @@ const App: React.FC = () => {
   useEffect(() => { loadBranding(); }, []);
 
   useEffect(() => {
-    if (user) { reloadDskp(); reloadCalendar(); reloadRpt(); reloadReviews(user); reloadPdpc(user); reloadClassSizes(); }   // hantaran/semakan Firebase tidak bergantung pada Google Sheet
-  }, [user?.id, reloadDskp, reloadCalendar, reloadRpt, reloadReviews, reloadPdpc, reloadClassSizes]);
+    if (user) { loadActiveYear(); reloadDskp(); reloadCalendar(); reloadRpt(); reloadBank(); reloadReviews(user); reloadPdpc(user); reloadClassSizes(); reloadObservations(user); }   // hantaran/semakan Firebase tidak bergantung pada Google Sheet
+  }, [user?.id, reloadDskp, reloadCalendar, reloadRpt, reloadBank, reloadReviews, reloadPdpc, reloadClassSizes, reloadObservations]);
+
+  // Gabung pencerapan ke RPH setiap kali senarai RPH dimuat semula (overlay tidak mengubah apa-apa jika sudah sama)
+  useEffect(() => {
+    if (!observations.length) return;
+    setAllErphs(prev => overlayObservations(prev, observations, obsSigs));
+  }, [allErphs, observations, obsSigs]);
 
   // Muat jadual waktu guru dari Firestore; jika tiada, guna jadual lama (localStorage / Google Sheet)
   useEffect(() => {
@@ -698,7 +742,7 @@ const App: React.FC = () => {
     try { await setDoc(doc(db, "erph_records", data.id), { ...data, createdAt: serverTimestamp(), source: "Auto_RPH_AI" }); }
     catch (e) { console.error("FB auto-RPH gagal:", e); }
     const { reviewSignature, ...payloadData } = data;
-    fetch(GAS_WEB_APP_URL, {
+    gasFetch(GAS_WEB_APP_URL, {
       method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ ...payloadData, logType: "RPH_RECORD" })
     }).catch(() => {});
@@ -714,6 +758,7 @@ const App: React.FC = () => {
 
   const runAuto = useCallback(async (mode: 'AUTO_24J' | 'TRIGGER' | 'WEEK', date?: string, regenerate = false) => {
     if (!user || !timetable || autoRunningRef.current) return;
+    if (isArchive) { if (mode !== 'AUTO_24J') showNotification(`Paparan arkib ${viewYear} — tukar ke tahun ${activeYear} untuk menjana RPH.`, 'info'); return; }
     if (!timetable.slots.length) { if (mode === 'TRIGGER') showNotification('Sila rekod jadual waktu dahulu.', 'error'); return; }
     autoRunningRef.current = true;
     autoStopRef.current = false;
@@ -723,7 +768,8 @@ const App: React.FC = () => {
         mode, date, regenerateAutoDrafts: regenerate,
         teacherId: user.id, teacherName: user.name,
         slots: timetable.slots, settings: timetable.autoPilot, calendar: academicCalendar,
-        rptDocs, dskpDocs, erphs: [...allErphsRef.current, ...deletedErphsRef.current],
+        rptDocs: rptForYear, bankDocs: bankForYear, year: activeYear || undefined,
+        dskpDocs, erphs: [...allErphsRef.current, ...deletedErphsRef.current],
         exceptions: pdpcExceptions,
         classSizes,
         save: saveErphQuiet,
@@ -731,7 +777,7 @@ const App: React.FC = () => {
         onProgress: (message, done, total) => setAutoRun({ running: true, message, done, total }),
       });
       setAutoResults(report.results);
-      if (report.created > 0) showNotification(`🤖 ${report.created} RPH dijana oleh AI${report.skipped ? ` • ${report.skipped} dilangkau` : ''}`, 'success');
+      if (report.created > 0) showNotification(`${engineOf(timetable.autoPilot) === 'DATABASE' ? '📚' : '🤖'} ${report.created} RPH dijana ${engineOf(timetable.autoPilot) === 'DATABASE' ? 'dari Database SSEMJ' : 'oleh Gemini AI'}${report.skipped ? ` • ${report.skipped} dilangkau` : ''}`, 'success');
       else if (autoStopRef.current) showNotification('Penjanaan dihentikan. Guru boleh jana secara manual.', 'info');
       else if (mode !== 'AUTO_24J') {
         const why = report.results.find(r => r.status === 'SKIPPED' || r.status === 'ERROR')?.message;
@@ -745,14 +791,14 @@ const App: React.FC = () => {
       setAutoRun({ running: false, message: '', done: 0, total: 0 });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, timetable, academicCalendar, rptDocs, dskpDocs, pdpcExceptions, classSizes]);
+  }, [user, timetable, academicCalendar, rptForYear, bankForYear, activeYear, isArchive, viewYear, dskpDocs, pdpcExceptions, classSizes]);
 
   // Auto-jana 24 jam sebelum kelas: semasa aplikasi dibuka & setiap 30 minit
   const runAutoRef = useRef(runAuto);
   useEffect(() => { runAutoRef.current = runAuto; }, [runAuto]);
   const autoReady = !!(user && user.role === UserRole.GURU && !adminUser && timetable?.autoPilot.enabled && timetable.slots.length && academicCalendar);
   useEffect(() => {
-    if (!autoReady || !getGeminiKey()) return;
+    if (!autoReady || isArchive || (engineOf(timetable?.autoPilot) === 'GEMINI' && !getGeminiKey())) return;
     const first = setTimeout(() => runAutoRef.current('AUTO_24J'), 10000);
     const every = setInterval(() => runAutoRef.current('AUTO_24J'), 30 * 60 * 1000);
     // Bila guru kembali ke tab/aplikasi (cth buka telefon) → semak semula serta-merta
@@ -760,7 +806,7 @@ const App: React.FC = () => {
     const onVis = () => { if (document.visibilityState === 'visible' && Date.now() - lastVis > 5 * 60 * 1000) { lastVis = Date.now(); runAutoRef.current('AUTO_24J'); } };
     document.addEventListener('visibilitychange', onVis);
     return () => { clearTimeout(first); clearInterval(every); document.removeEventListener('visibilitychange', onVis); };
-  }, [autoReady, user?.id]);
+  }, [autoReady, user?.id, isArchive, timetable?.autoPilot.engine]);
 
   useEffect(() => {
     const hasUnappliedRead = notifications.some(n => {
@@ -791,16 +837,17 @@ const App: React.FC = () => {
       // 1. Simpan ke Firebase (Laju)
       try {
         // Guna ID RPH sebagai ID dokumen supaya tiada rekod berganda bila disunting
+        const { observationSignature: _obsSig, ...fbData } = data;
         fbBackground(setDoc(doc(db, "erph_records", data.id), {
-          ...data,
+          ...fbData,
           createdAt: serverTimestamp(),
           source: "Firebase_Web"
         }));
       } catch (fbErr) { console.error("FB Save Gagal:", fbErr); }
 
       // 2. Simpan ke Google Sheets (GAS)
-      const { reviewSignature, ...payloadData } = data;
-      await fetch(GAS_WEB_APP_URL, {
+      const { reviewSignature, observationSignature, ...payloadData } = data;
+      await gasFetch(GAS_WEB_APP_URL, {
         method: 'POST', 
         mode: 'no-cors', 
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -825,7 +872,7 @@ const App: React.FC = () => {
       for (const data of list) {
         fbBackground(setDoc(doc(db, "erph_records", data.id), { ...data, createdAt: serverTimestamp(), source: "Salin_Minggu_Lepas" }));
         const { reviewSignature, ...payloadData } = data;
-        await fetch(GAS_WEB_APP_URL, {
+        await gasFetch(GAS_WEB_APP_URL, {
           method: 'POST', mode: 'no-cors',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ ...payloadData, logType: "RPH_RECORD" })
@@ -874,7 +921,7 @@ const App: React.FC = () => {
         }));
       } catch (fbErr) { console.error("FB Delete Gagal:", fbErr); }
 
-      await fetch(GAS_WEB_APP_URL, {
+      await gasFetch(GAS_WEB_APP_URL, {
         method: 'POST', mode: 'no-cors', 
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({ ...erphToDelete, status: 'DELETED', logType: "RPH_RECORD" })
@@ -993,7 +1040,7 @@ const App: React.FC = () => {
     const n: AppNotification = { id: `NOTIF_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, senderId: user.id, senderName: user.name, message, timestamp: new Date().toISOString(), type: 'SYSTEM', read: false, recipientId };
     fbBackground(addDoc(collection(db, "app_notifications"), { ...n, createdAt: serverTimestamp() }));
     // Notifikasi kecil ke Google Sheet (tanpa PDF) supaya guru nampak di loceng
-    fetch(GAS_WEB_APP_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...n, logType: "NOTIFICATION" }) }).catch(() => {});
+    gasFetch(GAS_WEB_APP_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...n, logType: "NOTIFICATION" }) }).catch(() => {});
   };
 
   const handleReviewBundles = async (
@@ -1151,7 +1198,7 @@ const App: React.FC = () => {
 
         // 1. Send Metadata and Full PDF to BOTH scripts (Redundancy)
         console.log(`[QUEUE] Menghantar data semakan ke kedua-dua GAS...`);
-        const secondaryPromise = fetch(SECONDARY_GAS_URL, {
+        const secondaryPromise = gasFetch(SECONDARY_GAS_URL, {
           method: 'POST', mode: 'no-cors', 
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify(payload)
@@ -1159,7 +1206,7 @@ const App: React.FC = () => {
 
         await new Promise(resolve => setTimeout(resolve, 1000));
 
-        const primaryPromise = fetch(GAS_WEB_APP_URL, {
+        const primaryPromise = gasFetch(GAS_WEB_APP_URL, {
           method: 'POST', mode: 'no-cors', 
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify(payload)
@@ -1195,7 +1242,8 @@ const App: React.FC = () => {
   const handleSyncMaster = async (updated: MasterData) => {
     setSyncStatus('SYNCING');
     try {
-      await fetch(GAS_WEB_APP_URL, {
+      if (isFirebaseOnly()) await saveMasterDataFs(updated, user?.name || '');
+      else await gasFetch(GAS_WEB_APP_URL, {
         method: 'POST', 
         mode: 'no-cors', 
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1240,7 +1288,13 @@ const App: React.FC = () => {
 
     // Background sync
     try {
-      await fetch(GAS_WEB_APP_URL, {
+      if (isFirebaseOnly()) {
+        // 2027+: Login ID kekal (ID rekod RPH); tukar kata laluan disimpan berasingan & disalin ke Sheet supaya Admin nampak
+        await updateTeacherProfileFs(user.id, { ...data });
+        if (data.password) loadRegistryScriptUrl().then(u => u && pushTeacherToSheet(u, { login: user.id, name: updatedUser.name, password: data.password })).catch(() => {});
+        reloadFsTeachers(); return;
+      }
+      await gasFetch(GAS_WEB_APP_URL, {
         method: 'POST',
         mode: 'no-cors',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1312,7 +1366,7 @@ const App: React.FC = () => {
     // Salinan ke Google Sheet di latar belakang (tidak menyekat)
     (async () => {
       for (const c of copies) {
-        await fetch(GAS_WEB_APP_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...c, logType: "RPH_RECORD" }) }).catch(() => {});
+        await gasFetch(GAS_WEB_APP_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...c, logType: "RPH_RECORD" }) }).catch(() => {});
         await new Promise(r => setTimeout(r, 300));
       }
     })();
@@ -1385,7 +1439,7 @@ const App: React.FC = () => {
       } catch (fbErr) { console.error("FB Notif Error:", fbErr); }
 
       // --- SIMPAN KE GAS ---
-      await fetch(GAS_WEB_APP_URL, {
+      await gasFetch(GAS_WEB_APP_URL, {
         method: 'POST', 
         mode: 'no-cors', 
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1424,7 +1478,7 @@ const App: React.FC = () => {
         }));
       } catch (e) { console.error("FB Announcement Error", e); }
 
-      await fetch(GAS_WEB_APP_URL, {
+      await gasFetch(GAS_WEB_APP_URL, {
         method: 'POST', 
         mode: 'no-cors', 
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1445,6 +1499,7 @@ const App: React.FC = () => {
 
     const updatedResources = [newResource, ...masterData.resources];
     setMasterData(prev => ({ ...prev, resources: updatedResources }));
+    if (isFirebaseOnly()) saveMasterDataFs({ ...masterData, resources: updatedResources }, user?.name || '').catch(e => console.warn('Gagal simpan bahan:', e));
 
     setSyncStatus('SYNCING');
     try {
@@ -1454,7 +1509,7 @@ const App: React.FC = () => {
       } catch (e) { console.error("FB Resource Error", e); }
 
       // Background sync GAS - HANYA kemaskini Resources
-      await fetch(GAS_WEB_APP_URL, {
+      await gasFetch(GAS_WEB_APP_URL, {
         method: 'POST',
         mode: 'no-cors',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1471,11 +1526,12 @@ const App: React.FC = () => {
   const handleDeleteResource = async (id: string) => {
     const updatedResources = masterData.resources.filter(r => r.id !== id);
     setMasterData(prev => ({ ...prev, resources: updatedResources }));
+    if (isFirebaseOnly()) saveMasterDataFs({ ...masterData, resources: updatedResources }, user?.name || '').catch(e => console.warn('Gagal simpan bahan:', e));
 
     // Background sync - HANYA kemaskini Resources
     try {
       setSyncStatus('SYNCING');
-      await fetch(GAS_WEB_APP_URL, {
+      await gasFetch(GAS_WEB_APP_URL, {
         method: 'POST',
         mode: 'no-cors',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -1597,11 +1653,11 @@ const App: React.FC = () => {
         <TeacherDashboard 
           user={user} 
           adminUser={adminUser}
-          erphs={allErphs.filter(e => 
+          erphs={yearErphs.filter(e => 
             (String(e.teacherId || "").trim().toLowerCase() === String(user.id || "").trim().toLowerCase()) ||
             (String(e.teacherName || "").trim().toLowerCase() === String(user.name || "").trim().toLowerCase())
           )} 
-          bundles={bundles.filter(b => 
+          bundles={filterBundlesByYear(bundles, viewYear).filter(b => 
             (String(b.teacherId || "").trim().toLowerCase() === String(user.id || "").trim().toLowerCase()) ||
             (String(b.teacherName || "").trim().toLowerCase() === String(user.name || "").trim().toLowerCase())
           )}
@@ -1702,8 +1758,12 @@ const App: React.FC = () => {
           initialTab={view === 'TIMETABLE' ? 'JADUAL' : centerTab}
           masterData={effectiveMasterData}
           dskpDocs={dskpDocs}
-          rptDocs={rptDocs}
+          rptDocs={rptForYear}
           onRptUpdated={reloadRpt}
+          bankDocs={bankForYear}
+          onBankUpdated={reloadBank}
+          rptAll={rptDocs}
+          bankAll={bankDocs}
           timetable={timetable}
           onSaveTimetable={handleSaveTimetable}
           erphs={allErphs}
@@ -1728,7 +1788,9 @@ const App: React.FC = () => {
           user={user}
           masterData={effectiveMasterData}
           dskpDocs={dskpDocs}
-          rptDocs={rptDocs}
+          rptDocs={rptForYear}
+          bankDocs={bankForYear}
+          engine={engineOf(timetable?.autoPilot)}
           autoRun={autoRun}
           onGenerateWeek={(d) => runAuto('WEEK', d)}
           onStopAuto={stopAuto}
@@ -1753,8 +1815,8 @@ const App: React.FC = () => {
         <AdminDashboard 
           user={user}
           teachers={allTeachers} // Pass the generated teachers list
-          erphs={allErphs}
-          bundles={bundles}
+          erphs={yearErphs}
+          bundles={filterBundlesByYear(bundles, viewYear)}
           masterData={masterData}
           setMasterData={setMasterData}
           onReview={(id, status, comment, signature) => {
@@ -1765,12 +1827,13 @@ const App: React.FC = () => {
           onReviewBundles={handleReviewBundles}
           fsTeachers={fsTeachers}
           onSaveTeacher={async (t) => { const saved = await saveFirebaseTeacher({ ...t, createdBy: user.name }); await reloadFsTeachers(); return saved; }}
-          onDeleteTeacher={async (login) => { await deleteFirebaseTeacher(login); await reloadFsTeachers(); }}
+          onDeleteTeacher={async (t, permanent) => { if (permanent) await deleteFirebaseTeacher(t.login); else await markTeacherMoved(t, user.name); await reloadFsTeachers(); }}
           onViewBundle={openBundlePreview}
           onSyncMaster={handleSyncMaster}
           onRefresh={handleSyncCloud}
           onLogout={handleLogout} // Pass the handleLogout function
-          onNavigate={(v) => setView(v as any)}
+          onNavigate={(v) => { if (v === 'DB_SSEMJ') { setCenterTab('DATABASE'); setView('AUTO_RPH'); } else setView(v as any); }}
+          calendar={academicCalendar}
           onAddResource={handleAddResource}
           onDeleteResource={handleDeleteResource}
           onDskpUpdated={reloadDskp}
@@ -1861,52 +1924,47 @@ const App: React.FC = () => {
         />
       )}
 
-      {user && view === 'PENCERAPAN' && (
+      {user && view === 'PENCERAPAN' && (user.role === UserRole.ADMIN ? (
         <Pencerapan 
           user={user}
           teachers={allTeachers}
-          erphs={allErphs}
-          onBack={() => setView('ADMIN')}
-          onSubmitObservation={(erphId, status, comment, signature, reviewerName, reviewerDesignation, isObservation) => {
-            const erph = allErphs.find(e => e.id === erphId);
-            if (erph) {
-              const updatedErph = { ...erph, status };
-              
-              if (isObservation) {
-                updatedErph.isObservation = true;
-                updatedErph.observationComment = comment;
-                updatedErph.observationSignature = signature;
-                updatedErph.observedBy = reviewerName;
-                updatedErph.observerDesignation = reviewerDesignation;
-                updatedErph.observedAt = new Date().toISOString();
-              } else {
-                updatedErph.reviewComment = comment;
-                updatedErph.reviewSignature = signature;
-                updatedErph.reviewedBy = reviewerName;
-                updatedErph.reviewerDesignation = reviewerDesignation;
-                updatedErph.reviewedAt = new Date().toISOString();
-              }
-
-              handleSaveERPH(updatedErph);
-
-              if (erph.teacherId) {
-                const notifMsg = isObservation 
-                  ? `RPH anda pada ${erph.date} telah dicerap oleh ${reviewerName}.`
-                  : `RPH anda pada ${erph.date} telah disemak oleh ${reviewerName}.`;
-                sendDirectNotification(notifMsg, erph.teacherId, 'SYSTEM');
-              }
-            }
+          erphs={yearErphs}
+          observations={observations}
+          initialErphId={pencerapanTarget}
+          onBack={() => { setPencerapanTarget(null); setView('ADMIN'); }}
+          onSubmitObservation={async (erph, input) => {
+            const prev = observations.find(o => o.erphId === erph.id) || null;
+            const rec = await saveObservation(erph, input, prev);
+            setObsSigs(m => ({ ...m, [rec.signatureId]: input.signature }));
+            setObservations(list => [rec, ...list.filter(o => o.erphId !== rec.erphId)]);
+            if (erph.teacherId) sendDirectNotification(`RPH anda (${erph.subject}, ${erph.day} ${erph.date}, ${erph.startTime}) telah dicerap oleh ${input.observedBy}. Ulasan & tandatangan kini pada RPH anda.`, erph.teacherId, 'SYSTEM');
+          }}
+          onDeleteObservation={async (erphId) => {
+            await deleteObservation(erphId);
+            setObservations(list => list.filter(o => o.erphId !== erphId));
+            setAllErphs(prev => prev.map(e => e.id === erphId ? { ...e, isObservation: false, observationComment: '', observationSignature: '', observedBy: '', observerDesignation: '', observedAt: '' } : e));
           }}
         />
-      )}
+      ) : (
+        <div className="max-w-xl mx-auto mt-16 p-8 bg-white rounded-3xl border border-slate-200 text-center text-sm text-slate-600">Pencerapan hanya boleh diisi oleh Pemantau melalui log masuk Admin.</div>
+      ))}
 
       {user && view === 'REKOD_PENCERAPAN' && (
         <RekodPencerapan 
           user={user}
-          erphs={allErphs}
+          isAdmin={user.role === UserRole.ADMIN}
+          erphs={yearErphs}
           teachers={allTeachers}
+          observations={observations}
+          onReload={() => reloadObservations(user)}
           onBack={() => setView(user.role === UserRole.ADMIN ? 'ADMIN' : 'DASHBOARD')}
           onView={(erph) => { setPreviewErphs([erph]); setView('PREVIEW'); }}
+          onEdit={(erphId) => { setPencerapanTarget(erphId); setView('PENCERAPAN'); }}
+          onDelete={async (erphId) => {
+            await deleteObservation(erphId);
+            setObservations(list => list.filter(o => o.erphId !== erphId));
+            setAllErphs(prev => prev.map(e => e.id === erphId ? { ...e, isObservation: false, observationComment: '', observationSignature: '', observedBy: '', observerDesignation: '', observedAt: '' } : e));
+          }}
         />
       )}
 

@@ -41,6 +41,24 @@ export const holidayOnDate = (cal: AcademicCalendar | null | undefined, date: st
 
 // ---------------- Normalisasi nama ----------------
 export const normSubject = (s?: string) => String(s || '').trim().toUpperCase().replace(/\s+/g, ' ');
+/**
+ * Kunci subjek kanonik — padankan nama berbeza bagi subjek yang sama
+ * (cth "Seni Visual (SSeM)" = "SENI VISUAL", "Bahasa Inggeris" = "ENGLISH", "ڤنديديقن اسلام" = "PENDIDIKAN ISLAM").
+ */
+const SUBJECT_ALIASES: Record<string, string> = {
+  'ENGLISH': 'BAHASA INGGERIS', 'BI': 'BAHASA INGGERIS', 'BAHASA INGGERIS': 'BAHASA INGGERIS',
+  'BM': 'BAHASA MELAYU',
+  'ڤنديديقن اسلام': 'PENDIDIKAN ISLAM', 'PI': 'PENDIDIKAN ISLAM',
+  'PSV': 'SENI VISUAL', 'PENDIDIKAN SENI VISUAL': 'SENI VISUAL',
+  'AURAL DAN TEORI': 'AURAL DAN TEORI MUZIK',
+  'PRODUKSI SENI PERSEMBAHAN SENI TARI': 'PRODUKSI SENI PERSEMBAHAN',
+  'PRODUKSI SENI PERSEMBAHAN TEATER MUZIK TARI': 'PRODUKSI SENI PERSEMBAHAN',
+};
+export const subjectKey = (s?: string) => {
+  let k = normSubject(s).replace(/\(SSEM\)/g, ' ').replace(/&/g, ' DAN ').replace(/[(),.]/g, ' ').replace(/\s+/g, ' ').trim();
+  k = k.replace(/\bFLUT\b/g, 'FLUTE');
+  return SUBJECT_ALIASES[k] || k;
+};
 export const normForm = (f?: string) => String(f || '').trim().toUpperCase().replace(/^(TINGKATAN|TING\.?|TKT\.?|TAHUN|T)\s*/, '').replace(/\s+/g, ' ');
 export const docKey = (subject: string, form: string) =>
   `${subject}__${form}`.toUpperCase().normalize('NFKD').replace(/[^A-Z0-9_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
@@ -93,16 +111,16 @@ export function lessonPosition(slots: ScheduleSlot[], slot: ScheduleSlot): { ind
 
 // ---------------- RPT → isi pelajaran ----------------
 export const findRptDoc = (docs: RptDocument[], subject?: string, form?: string) =>
-  docs.find(d => normSubject(d.subject) === normSubject(subject) && normForm(d.form) === normForm(form)) || null;
+  docs.find(d => subjectKey(d.subject) === subjectKey(subject) && normForm(d.form) === normForm(form)) || null;
 
 export const findDskpDoc = (docs: DskpDocument[], subject?: string, form?: string) =>
-  docs.find(d => normSubject(d.subject) === normSubject(subject) && normForm(d.form) === normForm(form)) || null;
+  docs.find(d => subjectKey(d.subject) === subjectKey(subject) && normForm(d.form) === normForm(form)) || null;
 
 const splitList = (s?: string) => String(s || '').split(/\s*(?:;|\n)\s*/).map(x => x.trim()).filter(Boolean);
 const uniq = (a: string[]) => Array.from(new Set(a.filter(Boolean)));
 const code = (s: string) => s.match(/^\s*(\d+(?:\.\d+)*)/)?.[1] || '';
 
-interface Unit { title: string; field: string; sk: string; sp: string; notes: string }
+interface Unit { title: string; field: string; sk: string; sp: string; notes: string; objective?: string }
 
 /** Pecah senarai kepada `total` bahagian; bahagian ke-`index`. Jika item < total, ulang (pengukuhan). */
 export function chunkFor<T>(items: T[], index: number, total: number): T[] {
@@ -126,7 +144,7 @@ export function rptUnitsForWeek(doc: RptDocument | null, week: number | null): U
     for (const sp of sps) {
       const c = code(sp);
       const sk = sks.filter(k => c && code(k) && c.startsWith(code(k) + '.'));
-      units.push({ title: r.title || '', field: r.field || '', sk: (sk.length ? sk : sks).join('; '), sp, notes: r.notes || '' });
+      units.push({ title: r.title || '', field: r.field || '', sk: (sk.length ? sk : sks).join('; '), sp, notes: r.notes || '', objective: r.objective || '' });
     }
   }
   return units;
@@ -134,6 +152,7 @@ export function rptUnitsForWeek(doc: RptDocument | null, week: number | null): U
 
 export interface LessonPlan {
   title: string; field: string; sk: string; sp: string; notes: string;
+  objective?: string;      // objektif dari RPT (jika ada)
   source: string;          // cth "RPT M12 (1/3)"
 }
 
@@ -143,6 +162,7 @@ const mergeUnits = (units: Unit[], source: string): LessonPlan => ({
   sk: uniq(units.flatMap(u => splitList(u.sk))).join('; '),
   sp: uniq(units.map(u => u.sp)).join('; '),
   notes: uniq(units.map(u => u.notes)).join(' '),
+  objective: uniq(units.map(u => u.objective || '')).join('\n'),
   source,
 });
 
@@ -170,6 +190,8 @@ export function planLesson(args: {
     const pick = chunkFor(units, args.position.index, args.position.total);
     return mergeUnits(pick, `RPT M${args.week}${args.position.total > 1 ? ` (${args.position.index + 1}/${args.position.total})` : ''}`);
   }
+  // RPT wujud tetapi minggu ini kosong (orientasi / peperiksaan / cuti) → jangan teka dari DSKP
+  if (args.rpt?.rows?.length) return null;
   return nextFromDskp(args.dskp, args.lastSp);
 }
 

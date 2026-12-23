@@ -7,10 +7,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft, CalendarDays, FileSpreadsheet, Bot, Plus, Trash2, Save, Pencil, Upload, Loader2, Sparkles,
-  CheckCircle2, XCircle, AlertTriangle, Download, X, Clock, Info, Copy, CalendarX,
+  CheckCircle2, XCircle, AlertTriangle, Download, X, Clock, Info, Copy, CalendarX, Database,
 } from 'lucide-react';
 import {
-  AcademicCalendar, AutoPilotSettings, DskpDocument, ERPHData, MasterData, PdpcException, RptDocument, RptRow, ScheduleSlot, TeacherTimetable, UserProfile,
+  AcademicCalendar, AutoPilotSettings, BankRphDocument, DskpDocument, ERPHData, MasterData, PdpcException, RptDocument, RptRow, ScheduleSlot, TeacherTimetable, UserProfile,
 } from '../types';
 import { PDPC_REASONS, reasonLabel } from '../services/pdpcService';
 import SchoolTimetableGrid from './SchoolTimetableGrid';
@@ -23,8 +23,12 @@ import { extractRpt, saveRpt, deleteRpt, cleanRptRows } from '../services/rptSer
 import { getGeminiKey } from '../services/geminiService';
 import type { AutoResult } from '../services/autoRphGenerate';
 import type { AutoRunState } from './AutoRphTodayCard';
+import SsemjDatabaseTab from './SsemjDatabaseTab';
+import { buildDbContent, findBankDoc } from '../services/dbEngine';
+import { engineOf } from '../services/autoRphGenerate';
+import { useActiveYear } from '../services/yearService';
 
-export type CenterTab = 'JADUAL' | 'RPT' | 'AUTO' | 'PDPC';
+export type CenterTab = 'JADUAL' | 'DATABASE' | 'RPT' | 'AUTO' | 'PDPC';
 const DAYS = ['ISNIN', 'SELASA', 'RABU', 'KHAMIS', 'JUMAAT'];
 const newId = () => 'slot_' + Math.random().toString(36).slice(2, 10);
 
@@ -36,6 +40,11 @@ interface Props {
   dskpDocs: DskpDocument[];
   rptDocs: RptDocument[];
   onRptUpdated: () => void;
+  bankDocs: BankRphDocument[];
+  onBankUpdated: () => void;
+  /** Semua dokumen (semua tahun) — untuk tab Database SSEMJ */
+  rptAll?: RptDocument[];
+  bankAll?: BankRphDocument[];
   timetable: TeacherTimetable;
   onSaveTimetable: (tt: TeacherTimetable) => Promise<void>;
   erphs: ERPHData[];
@@ -64,8 +73,9 @@ const AutoRphCenter: React.FC<Props> = (p) => {
 
   const tabs: { id: CenterTab; label: string; icon: any }[] = [
     { id: 'JADUAL', label: '1. Jadual Waktu', icon: CalendarDays },
-    { id: 'RPT', label: '2. RPT', icon: FileSpreadsheet },
-    { id: 'AUTO', label: '3. Auto-Jana RPH', icon: Bot },
+    { id: 'DATABASE', label: '2. Database SSEMJ', icon: Database },
+    { id: 'RPT', label: '3. RPT (PDF/Word)', icon: FileSpreadsheet },
+    { id: 'AUTO', label: '4. Auto-Jana RPH', icon: Bot },
     { id: 'PDPC', label: 'PdPC Tidak Dijalankan', icon: CalendarX },
   ];
 
@@ -75,7 +85,7 @@ const AutoRphCenter: React.FC<Props> = (p) => {
         <button onClick={p.onBack} className="p-2 rounded-xl border border-slate-200 bg-white hover:border-slate-400"><ChevronLeft size={18} /></button>
         <div>
           <h1 className="text-xl md:text-2xl font-extrabold text-slate-900">Pusat RPH Automatik</h1>
-          <p className="text-xs text-slate-500">Kunci utama penjanaan: <b>Jadual Waktu</b> + <b>RPT</b> + <b>DSKP</b> → Gemini AI</p>
+          <p className="text-xs text-slate-500">Kunci utama penjanaan: <b>Jadual Waktu</b> + <b>RPT</b> + <b>Database SSEMJ</b> (tanpa AI) — atau <b>Gemini AI</b></p>
         </div>
       </div>
       <div className="flex gap-2 overflow-x-auto">
@@ -87,6 +97,7 @@ const AutoRphCenter: React.FC<Props> = (p) => {
         ))}
       </div>
       {tab === 'JADUAL' && <JadualTab {...p} />}
+      {tab === 'DATABASE' && <SsemjDatabaseTab user={p.user} isAdmin={p.isAdmin} masterData={p.masterData} dskpDocs={p.dskpDocs} rptDocs={p.rptAll || p.rptDocs} bankDocs={p.bankAll || p.bankDocs} timetable={p.timetable} onBankUpdated={p.onBankUpdated} onRptUpdated={p.onRptUpdated} />}
       {tab === 'RPT' && <RptTab {...p} />}
       {tab === 'AUTO' && <AutoTab {...p} />}
       {tab === 'PDPC' && <PdpcTab {...p} />}
@@ -424,13 +435,17 @@ const RptTable: React.FC<{ rows: RptRow[]; onEdit?: (i: number, k: keyof RptRow,
 };
 
 // ======================= TAB 3: AUTO =======================
-const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, erphs, rptDocs, dskpDocs, run, lastResults, onTrigger, onRunWindow, onGenerateWeek, onStop, onOpenErph }) => {
+const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, erphs, rptDocs, dskpDocs, bankDocs, run, lastResults, onTrigger, onRunWindow, onGenerateWeek, onStop, onOpenErph }) => {
+  const { activeYear, isArchive } = useActiveYear();
   const [settings, setSettings] = useState<AutoPilotSettings>(timetable.autoPilot);
   useEffect(() => setSettings(timetable.autoPilot), [timetable.autoPilot]);
   const [date, setDate] = useState(mytDateStr(Date.now()));
   const [regen, setRegen] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const hasKey = !!getGeminiKey();
+  const engine = engineOf(settings);
+  const weekly = engine === 'GEMINI' && settings.geminiSchedule === 'MINGGUAN';
+  const canRun = (engine === 'DATABASE' || hasKey) && !isArchive;
   const nowWeek = weekOfDate(calendar, mytDateStr(Date.now()));
 
   const update = async (patch: Partial<AutoPilotSettings>) => {
@@ -446,15 +461,20 @@ const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, 
       rpt: findRptDoc(rptDocs, o.slot.subject, o.slot.className), dskp: findDskpDoc(dskpDocs, o.slot.subject, o.slot.className),
       week: o.week, position: lessonPosition(timetable.slots, o.slot), lastSp: lastSpFor(erphs, user.id, o.slot, o.date),
     });
-    return { o, erph, plan };
-  }), [timetable.slots, calendar, settings, erphs, rptDocs, dskpDocs, user.id]);
+    const dbSrc = plan && engine === 'DATABASE'
+      ? buildDbContent(findBankDoc(bankDocs, o.slot.subject, o.slot.className), { subject: o.slot.subject, title: plan.title, sk: plan.sk, sp: plan.sp, week: o.week, language: 'BM' }).source
+      : null;
+    return { o, erph, plan, dbSrc };
+  }), [timetable.slots, calendar, settings, erphs, rptDocs, dskpDocs, bankDocs, user.id, engine]);
 
   const checks = [
     { ok: timetable.slots.length > 0, t: `Jadual waktu (${timetable.slots.length} slot)` },
     { ok: !!calendar, t: calendar ? `Kalendar akademik — sekarang Minggu ${nowWeek}` : 'Kalendar akademik belum ditetapkan (Admin → Kalendar)' },
     { ok: rptDocs.length > 0, t: `RPT dimuat naik (${rptDocs.length})` },
     { ok: dskpDocs.length > 0, t: `DSKP dalam pangkalan data (${dskpDocs.length})` },
-    { ok: hasKey, t: hasKey ? 'Kunci API Gemini ditetapkan' : 'Kunci API Gemini belum ditetapkan (Tetapan)' },
+    engine === 'DATABASE'
+      ? { ok: bankDocs.length > 0, t: bankDocs.length ? `Bank RPH SSEMJ (${bankDocs.length} subjek/tingkatan)` : 'Bank RPH belum ada — templat ayat tetap akan digunakan (tab 2)' }
+      : { ok: hasKey, t: hasKey ? 'Kunci API Gemini ditetapkan' : 'Kunci API Gemini belum ditetapkan (Tetapan)' },
   ];
 
   return (
@@ -470,10 +490,35 @@ const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, 
             <span className="text-sm text-slate-700"><b>Jana RPH automatik</b> setiap hari mengikut jadual</span>
             <input type="checkbox" className="h-5 w-5 accent-indigo-600" checked={settings.enabled} onChange={e => update({ enabled: e.target.checked })} />
           </label>
-          <div className="grid grid-cols-2 gap-3 mt-2">
+          <span className={label + ' mt-3'}>Sumber kandungan RPH</span>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => update({ engine: 'DATABASE' })}
+              className={`text-left p-3 rounded-2xl border-2 ${engine === 'DATABASE' ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 hover:border-slate-300'}`}>
+              <p className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5"><Database size={15} className="text-emerald-600" />Database SSEMJ</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Disyorkan • tanpa AI • RPT + Bank RPH</p>
+            </button>
+            <button type="button" onClick={() => update({ engine: 'GEMINI' })}
+              className={`text-left p-3 rounded-2xl border-2 ${engine === 'GEMINI' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'}`}>
+              <p className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5"><Sparkles size={15} className="text-indigo-600" />Gemini AI</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">AI tulis aktiviti &amp; refleksi</p>
+            </button>
+          </div>
+          {engine === 'GEMINI' && (
+            <div className="mt-3"><span className={label}>Jadual jana Gemini</span>
+              <div className="grid grid-cols-2 gap-2">
+                {([['HARIAN', 'Harian', '12 jam sebelum setiap kelas'], ['MINGGUAN', 'Mingguan', 'Seminggu sekali gus (mulai Khamis)']] as const).map(([id, t, d]) => (
+                  <button key={id} type="button" onClick={() => update({ geminiSchedule: id })}
+                    className={`text-left p-2.5 rounded-xl border ${(settings.geminiSchedule || 'HARIAN') === id ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200'}`}>
+                    <p className="text-xs font-extrabold text-slate-900">{t}</p><p className="text-[10px] text-slate-500">{d}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-3 mt-3">
             <div><span className={label}>Jana sebelum kelas</span>
-              <select className={input} value={settings.leadHours} onChange={e => update({ leadHours: Number(e.target.value) })}>
-                {[12, 24, 48, 72].map(h => <option key={h} value={h}>{h} jam</option>)}
+              <select className={input} value={settings.leadHours} disabled={weekly} onChange={e => update({ leadHours: Number(e.target.value) })}>
+                {[12, 24, 48, 72].map(h => <option key={h} value={h}>{weekly ? 'Seminggu' : `${h} jam`}</option>)}
               </select></div>
             <div><span className={label}>Bahasa lalai</span>
               <select className={input} value={settings.language} onChange={e => update({ language: e.target.value as any })}>
@@ -492,14 +537,14 @@ const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, 
         <p className="text-xs text-slate-500 mb-4">Jana RPH bagi semua kelas pada tarikh dipilih sekarang juga. RPH yang ditulis guru tidak akan diganti.</p>
         <div className="flex flex-wrap items-center gap-3">
           <input type="date" className={input + ' max-w-[180px]'} value={date} onChange={e => setDate(e.target.value)} />
-          <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" className="accent-indigo-600" checked={regen} onChange={e => setRegen(e.target.checked)} />Jana semula RPH AI yang masih Draf</label>
-          <button onClick={() => onTrigger(date, regen)} disabled={run.running || !hasKey} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:opacity-50">
+          <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" className="accent-indigo-600" checked={regen} onChange={e => setRegen(e.target.checked)} />Jana semula RPH automatik yang masih Draf</label>
+          <button onClick={() => onTrigger(date, regen)} disabled={run.running || !canRun} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:opacity-50">
             {run.running ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}Jana RPH tarikh ini
           </button>
-          <button onClick={onRunWindow} disabled={run.running || !hasKey} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-200 text-indigo-700 text-sm font-bold disabled:opacity-50">
-            <Clock size={15} />Jana {settings.leadHours} jam akan datang
+          <button onClick={onRunWindow} disabled={run.running || !canRun} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-200 text-indigo-700 text-sm font-bold disabled:opacity-50">
+            <Clock size={15} />{weekly ? 'Jana tempoh mingguan' : `Jana ${settings.leadHours} jam akan datang`}
           </button>
-          <button onClick={() => onGenerateWeek(date)} disabled={run.running || !hasKey} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-200 text-indigo-700 text-sm font-bold disabled:opacity-50">
+          <button onClick={() => onGenerateWeek(date)} disabled={run.running || !canRun} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-200 text-indigo-700 text-sm font-bold disabled:opacity-50">
             <CalendarDays size={15} />Jana seminggu (Isnin → Isnin depan)
           </button>
           {run.running && (
@@ -510,15 +555,15 @@ const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, 
       </div>
 
       <div className={card}>
-        <h2 className="font-extrabold text-slate-900 mb-3">Kelas dalam tempoh {settings.leadHours} jam akan datang</h2>
+        <h2 className="font-extrabold text-slate-900 mb-3">Kelas dalam tempoh {weekly ? 'jana mingguan' : `${settings.leadHours} jam akan datang`} <span className="text-xs font-bold text-slate-400">• {engine === 'DATABASE' ? 'Database SSEMJ' : 'Gemini AI'}{activeYear ? ` • ${activeYear}` : ''}</span></h2>
         {upcoming.length === 0 ? <p className="text-sm text-slate-500">Tiada kelas.</p> : (
           <div className="divide-y divide-slate-100">
-            {upcoming.map(({ o, erph, plan }) => (
+            {upcoming.map(({ o, erph, plan, dbSrc }) => (
               <div key={o.slot.id + o.date} className="py-2.5 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-slate-900">{o.day} {o.date.split('-').reverse().join('/')} • {formatTime(o.slot.startTime)} • {o.slot.subject} <span className="font-normal text-slate-500">{o.slot.classTitle || o.slot.className}</span></p>
                   <p className="text-[11px] text-slate-500 truncate">
-                    {o.holiday ? `Cuti: ${o.holiday}` : erph ? `RPH sedia (${erph.autoGenerated ? 'AI' : 'manual'}): ${erph.sp || erph.sk || erph.title}` : plan ? `Akan dijana dari ${plan.source}: ${plan.sp || plan.sk}` : '⚠ Tiada RPT/DSKP sepadan — akan dilangkau'}
+                    {o.holiday ? `Cuti: ${o.holiday}` : erph ? `RPH sedia (${erph.autoGenerated ? (erph.generatedEngine === 'DATABASE' ? 'Database' : 'AI') : 'manual'}): ${erph.sp || erph.sk || erph.title}` : plan ? `Akan dijana dari ${plan.source}${dbSrc ? (dbSrc === 'BANK' ? ' + Bank RPH' : ' + templat (tiada dalam Bank RPH)') : ''}: ${plan.sp || plan.sk}` : '⚠ Tiada RPT/DSKP sepadan — akan dilangkau'}
                   </p>
                 </div>
                 {erph ? <button onClick={() => onOpenErph(erph)} className="shrink-0 text-xs font-bold text-emerald-700 px-2.5 py-1 rounded-lg bg-emerald-50">Buka</button>
@@ -547,9 +592,10 @@ const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, 
       )}
 
       <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-600 space-y-1">
-        <p className="font-bold text-slate-800">Bagaimana auto-jana 24 jam berfungsi?</p>
-        <p>• Setiap kali aplikasi dibuka (dan setiap 30 minit semasa dibuka), sistem menjana RPH bagi semua kelas dari awal hari ini hingga {settings.leadHours} jam akan datang yang belum ada RPH.</p>
-        <p>• Untuk penjanaan 24/7 walaupun aplikasi ditutup, Admin boleh aktifkan Cloud Function berjadual (lihat AUTO-RPH-PANDUAN.md).</p>
+        <p className="font-bold text-slate-800">Bagaimana auto-jana berfungsi?</p>
+        <p>• <b>Database SSEMJ</b> (disyorkan): {settings.leadHours} jam sebelum kelas, SK/SP/Objektif diambil dari RPT minggu itu, Aktiviti/BBM/Refleksi dari Bank RPH. Tiada padanan → templat ayat tetap (ditanda “Templat — perlu semak”). Tidak perlu kunci Gemini.</p>
+        <p>• <b>Gemini AI</b>: Harian = {settings.leadHours} jam sebelum setiap kelas; Mingguan = semua RPH seminggu dijana sekali gus (mulai Khamis untuk minggu hadapan).</p>
+        <p>• Sistem berjalan setiap 30 minit melalui GitHub Actions walaupun aplikasi ditutup, dan juga setiap kali aplikasi dibuka.</p>
         <p>• Hantaran mingguan ialah <b>Isnin → Isnin minggu hadapan</b>. Mulai Khamis, AI turut menyiapkan RPH Isnin minggu hadapan (disimpan di minggu seterusnya, <b>tanpa refleksi</b>).</p>
         <p>• RPH dijana berstatus <b>Draf</b> — guru boleh semak, sunting dan hantar seperti biasa.</p>
       </div>

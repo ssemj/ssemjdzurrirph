@@ -8,6 +8,7 @@ import { db } from '../firebaseConfig';
 import { RptDocument, RptRow } from '../types';
 import { fileToBase64, generateWithFallback, parseJson } from './geminiService';
 import { docKey } from './autoRphCore';
+import { getActiveYear, yearDocId } from './yearService';
 
 const COLLECTION = 'rpt';
 const withTimeout = <T,>(p: Promise<T>, ms = 20000): Promise<T> =>
@@ -24,6 +25,7 @@ export const cleanRptRows = (rows: RptRow[]): RptRow[] => {
       return {
         week, weekEnd: weekEnd > week ? weekEnd : week,
         title: t(r.title), field: t(r.field), sk: t(r.sk), sp: t(r.sp), notes: t(r.notes),
+        ...(t(r.objective) ? { objective: t(r.objective) } : {}),
       };
     })
     .filter(r => r.week > 0 && r.week <= 60 && (r.sk || r.sp || r.title))
@@ -38,10 +40,14 @@ export async function loadAllRpt(): Promise<RptDocument[]> {
   });
 }
 
-export async function saveRpt(input: Omit<RptDocument, 'id' | 'updatedAt'>): Promise<RptDocument> {
-  const id = rptDocId(input.subject, input.form);
+export async function saveRpt(input: Omit<RptDocument, 'id' | 'updatedAt'>, targetYear?: string): Promise<RptDocument> {
+  // Tahun aktif (cth 2027) → dokumen berasingan supaya RPT tahun lepas tidak ditimpa
+  // targetYear (cth import Database SSEMJ 2027) atau tahun aktif → dokumen berasingan; tiada → kunci lama
+  const pinned = targetYear || getActiveYear();
+  const year = pinned || input.year || '';
+  const id = pinned ? yearDocId(rptDocId(input.subject, input.form), pinned) : rptDocId(input.subject, input.form);
   const payload = {
-    subject: input.subject.trim(), form: input.form.trim(), year: input.year || '',
+    subject: input.subject.trim(), form: input.form.trim(), year,
     rows: cleanRptRows(input.rows), sourceFile: input.sourceFile || '', updatedBy: input.updatedBy || '',
     updatedAt: new Date().toISOString(),
   };
@@ -67,6 +73,7 @@ const RPT_SCHEMA = {
           field: { type: Type.STRING, description: 'Bidang / Kemahiran (boleh kosong)' },
           sk: { type: Type.STRING, description: 'Standard Kandungan dengan nombor; beberapa dipisah "; "' },
           sp: { type: Type.STRING, description: 'Standard Pembelajaran dengan nombor; beberapa dipisah "; "' },
+          objective: { type: Type.STRING, description: 'Objektif pembelajaran jika dinyatakan dalam RPT (boleh kosong)' },
           notes: { type: Type.STRING, description: 'Catatan / cadangan aktiviti / PBD / EMK (boleh kosong)' },
         },
         required: ['week', 'title', 'sk', 'sp'],
@@ -96,6 +103,7 @@ const ALIASES: Record<keyof RptRow, string[]> = {
   field: ['BIDANG', 'KEMAHIRAN', 'MODUL', 'FIELD', 'SKILL'],
   sk: ['SK', 'STANDARD KANDUNGAN', 'CONTENT STANDARD'],
   sp: ['SP', 'STANDARD PEMBELAJARAN', 'LEARNING STANDARD'],
+  objective: ['OBJEKTIF', 'OBJEKTIF PEMBELAJARAN', 'OBJECTIVE', 'OBJECTIVES', 'LEARNING OBJECTIVE'],
   notes: ['CATATAN', 'NOTES', 'AKTIVITI', 'CADANGAN AKTIVITI', 'PBD'],
 };
 const pick = (row: Record<string, any>, key: keyof RptRow) => {
@@ -110,7 +118,7 @@ export function parseRptTable(objects: Record<string, any>[]): RptRow[] {
     const m = wk.match(/(\d+)\s*(?:-|–|hingga|&|ke)?\s*M?(\d+)?/i);
     return {
       week: m ? Number(m[1]) : NaN, weekEnd: m?.[2] ? Number(m[2]) : Number(pick(o, 'weekEnd')) || undefined,
-      title: pick(o, 'title'), field: pick(o, 'field'), sk: pick(o, 'sk'), sp: pick(o, 'sp'), notes: pick(o, 'notes'),
+      title: pick(o, 'title'), field: pick(o, 'field'), sk: pick(o, 'sk'), sp: pick(o, 'sp'), notes: pick(o, 'notes'), objective: pick(o, 'objective'),
     } as RptRow;
   }));
 }

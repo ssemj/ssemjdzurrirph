@@ -78,13 +78,15 @@ const Register: React.FC<RegisterProps> = ({ onSelectRole, teachers, isLoading, 
     const inputLogin = loginId.trim();
     const adminPassword = import.meta.env.VITE_ADMIN_PASSWORD || 'dzurrihensem';
     
-    if ((inputLogin === actualLogin && actualLogin !== '') || inputLogin === adminPassword) {
+    // 2027+: guru yang menukar kata laluan → guna kata laluan baharu (Login ID lama tidak lagi diterima)
+    const secret = String(selectedTeacher.password || '').trim() || actualLogin;
+    if ((inputLogin === secret && secret !== '') || inputLogin === adminPassword) {
       onSelectRole(UserRole.GURU, selectedTeacher);
     } else {
       if (actualLogin === '') {
         setError('Data Login tidak dijumpai dalam sistem. Sila hubungi pentadbir.');
       } else {
-        setError('Login ID tidak sah. Sila cuba lagi.');
+        setError('Kata laluan tidak sah. Sila cuba lagi atau hubungi pentadbir.');
       }
     }
   };

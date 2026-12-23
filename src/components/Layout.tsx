@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { UserProfile, UserRole, AppNotification } from '../types';
 import { LayoutDashboard, FilePlus, LogOut, BookOpen, Settings, MessageSquare, Bell, Menu, X as CloseIcon } from 'lucide-react';
 import ProfileModal from './ProfileModal';
+import { YearButton, ArchiveBanner } from './YearButton';
 import { useBranding } from '../services/brandingService';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -69,6 +70,7 @@ const Layout: React.FC<LayoutProps> = ({ user, onLogout, setView, children, onUp
           </div>
           
           <div className="flex items-center gap-2 sm:gap-8">
+            {user && <YearButton />}
             {user && (
               <nav className="hidden md:flex items-center space-x-1">
                 <button 
@@ -156,6 +158,7 @@ const Layout: React.FC<LayoutProps> = ({ user, onLogout, setView, children, onUp
           </div>
         </div>
       </header>
+      {user && <ArchiveBanner />}
 
       {/* Mobile Navigation Menu */}
       <AnimatePresence>

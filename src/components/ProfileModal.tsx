@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { isFirebaseOnly } from '../services/cloudService';
 import { UserProfile } from '../types';
 import { X, Save, Loader2, User, Mail, Phone, Briefcase, Award, Image as ImageIcon, Key } from 'lucide-react';
 
@@ -9,8 +10,10 @@ interface ProfileModalProps {
 }
 
 const ProfileModal: React.FC<ProfileModalProps> = ({ user, onClose, onSave }) => {
+  // 2027+: guru tukar KATA LALUAN sahaja — Login ID (ID rekod RPH) kekal
+  const fbOnly = isFirebaseOnly();
   const [formData, setFormData] = useState({
-    id: user.id || '', // Login ID
+    id: fbOnly ? (user.password || user.id || '') : (user.id || ''), // 2027: kata laluan; 2026: Login ID
     name: user.name || '',
     photoUrl: user.photoUrl || '',
     department: user.department || '',
@@ -39,7 +42,12 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ user, onClose, onSave }) =>
     e.preventDefault();
     setIsSaving(true);
     try {
-      await onSave(formData);
+      if (fbOnly) {
+        const { id: pwd, ...rest } = formData;
+        const pw = pwd.trim();
+        if (!pw) { alert('Kata laluan tidak boleh kosong.'); return; }
+        await onSave({ ...rest, ...(pw !== (user.password || user.id) ? { password: pw } : {}) });
+      } else await onSave(formData);
       onClose();
     } catch (error) {
       alert('Gagal mengemaskini profil. Sila cuba lagi.');
@@ -83,7 +91,8 @@ const ProfileModal: React.FC<ProfileModalProps> = ({ user, onClose, onSave }) =>
                 name="id" 
                 value={formData.id} 
                 onChange={handleChange} 
-                placeholder="Login ID" 
+                placeholder={fbOnly ? "Kata laluan" : "Login ID"} 
+                title={fbOnly ? `Kata laluan log masuk (ID guru: ${user.id})` : "Login ID"} 
                 className="w-full h-12 pl-12 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:ring-2 focus:ring-blue-100 outline-none transition-all" 
                 required 
               />

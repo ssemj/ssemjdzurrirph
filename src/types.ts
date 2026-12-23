@@ -32,6 +32,8 @@ export interface UserProfile {
   department: string;
   grade: string;
   photoUrl: string;
+  /** Kata laluan yang ditukar guru (2027+). Tiada → Login ID ialah kata laluan. ID guru TIDAK berubah. */
+  password?: string;
   isRegistered?: boolean;
   raw?: any;
 }
@@ -132,6 +134,10 @@ export interface ERPHData {
   generatedAt?: string;
   generatedBy?: 'AUTO_24J' | 'TRIGGER' | 'CLOUD';
   generatedFrom?: string;
+  /** Enjin yang menjana: DATABASE (Bank RPH SSEMJ / templat) atau GEMINI */
+  generatedEngine?: 'DATABASE' | 'GEMINI';
+  /** Tahun persekolahan RPH ini (cth "2027") */
+  year?: string;
   bundledInWeek?: number;
   // Kehadiran murid: attendance / enrolment (cth 28/30)
   attendance?: number | string;
@@ -217,6 +223,10 @@ export interface AutoPilotSettings {
   leadHours: number;       // berapa jam sebelum kelas RPH dijana (lalai 24)
   language: 'BM' | 'BI' | 'JAWI';
   skipManagement?: boolean; // jangan jana slot PENGURUSAN
+  /** Enjin penjanaan: DATABASE = Bank RPH SSEMJ (tanpa AI, keutamaan) | GEMINI = AI */
+  engine?: 'DATABASE' | 'GEMINI';
+  /** Mod Gemini: HARIAN = 12 jam sebelum setiap kelas | MINGGUAN = seminggu sekali gus (mulai Khamis untuk minggu depan) */
+  geminiSchedule?: 'HARIAN' | 'MINGGUAN';
 }
 
 export interface TeacherTimetable {
@@ -235,6 +245,7 @@ export interface RptRow {
   field?: string;        // Bidang / Kemahiran
   sk: string;            // SK (beberapa dipisah "; ")
   sp: string;            // SP (beberapa dipisah "; ")
+  objective?: string;    // Objektif pembelajaran (jika RPT ada lajur OBJEKTIF)
   notes?: string;        // Catatan / cadangan aktiviti / PBD
 }
 
@@ -269,4 +280,49 @@ export interface PdpcException {
   slotIds?: string[];       // kosong = semua kelas pada tarikh tersebut
   reflectionText: string;   // ayat refleksi dijana AI
   createdAt?: string;
+}
+
+// ===== DATABASE SSEMJ: BANK RPH (Firestore: rph_bank/{TAHUN__SUBJEK__TINGKATAN}) =====
+export interface BankRphRow {
+  week?: number;          // minggu (pilihan)
+  title?: string;         // Tajuk / Unit
+  field?: string;         // Bidang
+  sk: string;             // SK, cth "1.1 ..."
+  sp: string;             // SP, cth "1.1.1 ..."
+  objective: string;
+  activities: string;     // aktiviti bernombor "1. Murid ..."
+  bbm?: string;
+  reflection?: string;    // templat refleksi, cth "___/___ orang murid dapat ..."
+}
+
+export interface BankRphDocument {
+  id: string;
+  subject: string;
+  form: string;
+  year?: string;
+  rows: BankRphRow[];
+  sourceFile?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+/** Pautan dokumen rujukan SSEMJ (Google Drive) — RPH / DSKP / DK / RPT / Buku Teks. Firestore: ssemj_docs */
+export interface SsemjDocLink {
+  id: string;
+  type: 'RPH' | 'DSKP' | 'DK' | 'RPT' | 'BUKU_TEKS' | 'LAIN';
+  subject: string;
+  form?: string;
+  year?: string;
+  title: string;
+  url: string;
+  addedBy?: string;
+  addedAt?: string;
+}
+
+/** Tahun persekolahan aktif (Firestore: settings/activeYear) — ditetapkan Admin sekali. */
+export interface ActiveYearSetting {
+  year: string;
+  previousYears?: string[];
+  setBy?: string;
+  setAt?: string;
 }

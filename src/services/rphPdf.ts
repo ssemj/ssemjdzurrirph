@@ -5,6 +5,7 @@
 // RPH Jawi / Pendidikan Islam (tulisan Arab) masih ditangkap sebagai imej
 // resolusi tinggi kerana fon PDF standard tidak menyokong tulisan Jawi.
 // ============================================================
+import { fmtDateTime } from './observationService';
 import { jsPDF } from 'jspdf';
 import { ERPHData, ERPHStatus } from '../types';
 import { formatDate, formatTime } from '../constants';
@@ -183,18 +184,20 @@ export function drawRphPage(pdf: jsPDF, e: ERPHData, logo: string | null, first:
   drawRow(pdf, [{ text: 'REFLEKSI', label: true, w: LABEL_W }, { text: e.reflection, w: V }], cur, newPage);
 
   // Ulasan pencerapan (jika ada)
-  if ((e.status === ERPHStatus.REVIEWED || e.status === ERPHStatus.SELESAI) && (e.observationComment || e.isObservation)) {
+  // Dipaparkan bila ada rekod pencerapan — TIDAK bergantung pada status RPH
+  if (e.observedBy || e.observationComment) {
     cur.y += 3;
     drawRow(pdf, [{ text: 'ULASAN PENCERAPAN', label: true, w: LABEL_W }, { text: `"${e.observationComment || ''}"`, w: V }], cur, newPage);
     if (cur.y + 30 > PAGE_H - M) newPage();
     let y = cur.y + 4;
     if (e.observationSignature) {
-      try { pdf.addImage(e.observationSignature, 'PNG', M + LABEL_W + PAD, y, 35, 14, undefined, 'FAST'); y += 15; } catch { /* abaikan */ }
+      try { pdf.addImage(e.observationSignature, /^data:image\/jpe?g/i.test(e.observationSignature) ? 'JPEG' : 'PNG', M + LABEL_W + PAD, y, 35, 14, undefined, 'FAST'); y += 15; } catch { /* abaikan */ }
     }
     pdf.setFont('helvetica', 'bold'); pdf.setFontSize(9); pdf.setTextColor(...C_TEXT);
     pdf.text(clean(e.observedBy || 'PENCERAP').toUpperCase(), M + LABEL_W + PAD, y + 3);
     pdf.setFont('helvetica', 'normal'); pdf.setFontSize(8); pdf.setTextColor(...C_LABEL);
-    if (e.observerDesignation) pdf.text(clean(e.observerDesignation).toUpperCase(), M + LABEL_W + PAD, y + 7);
+    if (e.observerDesignation) { pdf.text(clean(e.observerDesignation).toUpperCase(), M + LABEL_W + PAD, y + 7); y += 4; }
+    if (e.observedAt) pdf.text(`Dicerap: ${clean(fmtDateTime(e.observedAt))}`, M + LABEL_W + PAD, y + 7);
     cur.y = y + 9;
   }
 }

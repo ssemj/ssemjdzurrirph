@@ -7,7 +7,7 @@ import {
   ShieldCheck, AlertCircle, Eye, ArrowUpRight, Download, ChevronRight, Info,
   LogOut, Loader2, X, MessageSquare, ChevronLeft, Calendar, BookOpen, BarChart3, Mail, Database,
   LayoutGrid, Layers, UserCheck, MessageCircle
-  , Image as ImageIcon, UserPlus, Megaphone
+  , Image as ImageIcon, UserPlus, Megaphone, CalendarRange
 } from 'lucide-react';
 import SignaturePad from './SignaturePad';
 import ERPHPreview from './ERPHPreview';
@@ -20,6 +20,8 @@ import ReviewForm from './ReviewForm';
 import ResourceCenter from './ResourceCenter';
 import DSKPUploader from './DSKPUploader';
 import AcademicCalendarSettings from './AcademicCalendarSettings';
+import SchoolYearSettings from './SchoolYearSettings';
+import type { AcademicCalendar } from '../types';
 import SchoolBrandingSettings from './SchoolBrandingSettings';
 import TeacherRegistration from './TeacherRegistration';
 import AnnouncementAdmin from './AnnouncementAdmin';
@@ -41,7 +43,7 @@ interface AdminDashboardProps {
   /** Pendaftaran guru baharu (Firebase) */
   fsTeachers?: NewTeacher[];
   onSaveTeacher?: (t: NewTeacher) => Promise<NewTeacher>;
-  onDeleteTeacher?: (login: string) => Promise<void>;
+  onDeleteTeacher?: (t: NewTeacher, permanent?: boolean) => Promise<void>;
   onSyncMaster: (data: MasterData) => Promise<boolean>;
   onRefresh: () => Promise<void>;
   onLogout: () => void;
@@ -51,6 +53,7 @@ interface AdminDashboardProps {
   onDeleteResource?: (id: string) => void;
   onDskpUpdated?: () => void;
   onCalendarUpdated?: () => void;
+  calendar?: AcademicCalendar | null;
 }
 
 const UTILITY_MENUS = [
@@ -60,6 +63,8 @@ const UTILITY_MENUS = [
   { id: 'UPLOAD_DSKP', label: 'Muat Naik DSKP', icon: Database, color: 'bg-emerald-600' },
   { id: 'PESANAN', label: 'Papan Pesanan Guru', icon: Megaphone, color: 'bg-rose-600' },
   { id: 'DAFTAR_GURU', label: 'Daftar Guru Baharu', icon: UserPlus, color: 'bg-teal-600' },
+  { id: 'TAHUN', label: 'Tahun Persekolahan', icon: CalendarRange, color: 'bg-slate-900' },
+  { id: 'DB_SSEMJ', label: 'Database SSEMJ', icon: Database, color: 'bg-emerald-700' },
   { id: 'KALENDAR', label: 'Kalendar Akademik', icon: Calendar, color: 'bg-sky-600' },
   { id: 'LOGO', label: 'Logo Sekolah', icon: ImageIcon, color: 'bg-indigo-600' },
   { id: 'ANALYSIS', label: 'Analisis', icon: BarChart3, color: 'bg-purple-600' },
@@ -237,14 +242,14 @@ const TeacherInfoCard: React.FC<{ teacher: any; bundles: WeeklyBundle[]; onBack:
 };
 
 const AdminDashboard: React.FC<AdminDashboardProps> = ({ 
-  user, teachers, erphs, bundles, masterData, setMasterData, onReview, onReviewBundle, onReviewBundles, onViewBundle, fsTeachers = [], onSaveTeacher, onDeleteTeacher, onSyncMaster, onRefresh, onLogout, onNavigate, onLoginAsTeacher, onAddResource, onDeleteResource, onDskpUpdated, onCalendarUpdated
+  user, teachers, erphs, bundles, masterData, setMasterData, onReview, onReviewBundle, onReviewBundles, onViewBundle, fsTeachers = [], onSaveTeacher, onDeleteTeacher, onSyncMaster, onRefresh, onLogout, onNavigate, onLoginAsTeacher, onAddResource, onDeleteResource, onDskpUpdated, onCalendarUpdated, calendar = null
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [activeResView, setActiveResView] = useState<string | null>(null);
   const dskpPanelRef = useRef<HTMLDivElement>(null);
   // Skrol ke panel Muat Naik DSKP sekali sahaja bila ia dibuka
   useEffect(() => {
-    if (activeResView === 'UPLOAD_DSKP' || activeResView === 'KALENDAR' || activeResView === 'LOGO' || activeResView === 'DAFTAR_GURU' || activeResView === 'PESANAN') {
+    if (activeResView === 'TAHUN' || activeResView === 'UPLOAD_DSKP' || activeResView === 'KALENDAR' || activeResView === 'LOGO' || activeResView === 'DAFTAR_GURU' || activeResView === 'PESANAN') {
       setTimeout(() => dskpPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
     }
   }, [activeResView]);
@@ -846,6 +851,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onNavigate('TIMETABLE');
                   } else if (menu.id === 'REKOD_PENCERAPAN') {
                     onNavigate('REKOD_PENCERAPAN');
+                  } else if (menu.id === 'DB_SSEMJ') {
+                    onNavigate('DB_SSEMJ');
                   } else {
                     setActiveResView(activeResView === menu.id ? null : menu.id);
                   }
@@ -860,7 +867,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
             ))}
          </div>
 
-         {activeResView && activeResView !== 'UPLOAD_DSKP' && activeResView !== 'KALENDAR' && activeResView !== 'LOGO' && activeResView !== 'DAFTAR_GURU' && activeResView !== 'PESANAN' && (
+         {activeResView && activeResView !== 'TAHUN' && activeResView !== 'UPLOAD_DSKP' && activeResView !== 'KALENDAR' && activeResView !== 'LOGO' && activeResView !== 'DAFTAR_GURU' && activeResView !== 'PESANAN' && (
            <ResourceCenter 
              viewId={activeResView}
              label={UTILITY_MENUS.find(m => m.id === activeResView)?.label || ''}
@@ -890,7 +897,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                className="absolute top-4 right-4 z-10 p-2 bg-white rounded-full shadow-md text-slate-400 hover:text-red-500 transition-all">
                <X size={20} />
              </button>
-             <TeacherRegistration fsTeachers={fsTeachers} existingTeachers={teachers} onSave={onSaveTeacher} onDelete={onDeleteTeacher} />
+             <TeacherRegistration fsTeachers={fsTeachers} existingTeachers={teachers} onSave={onSaveTeacher} onDelete={onDeleteTeacher} adminName={user.name} />
            </div>
          )}
 
@@ -901,6 +908,16 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({
                <X size={20} />
              </button>
              <SchoolBrandingSettings />
+           </div>
+         )}
+
+         {activeResView === 'TAHUN' && (
+           <div className="relative scroll-mt-24" ref={dskpPanelRef}>
+             <button onClick={() => setActiveResView(null)}
+               className="absolute top-4 right-4 z-10 p-2 bg-white rounded-full shadow-md text-slate-400 hover:text-red-500 transition-all">
+               <X size={20} />
+             </button>
+             <SchoolYearSettings userName={user.name} calendar={calendar} teachers={teachers} masterData={masterData} onChanged={() => onCalendarUpdated?.()} onOpenCalendar={() => setActiveResView('KALENDAR')} />
            </div>
          )}
 

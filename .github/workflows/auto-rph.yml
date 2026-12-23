@@ -1,3 +1,7 @@
+# SISTEN — Auto-jana RPH setiap 30 minit (percuma, tanpa perlu aplikasi dibuka)
+# Perlu rahsia repo: Settings → Secrets and variables → Actions → New repository secret
+#   GEMINI_API_KEY   (wajib)
+#   GAS_WEB_APP_URL  (pilihan — salinan ke Google Sheet)
 name: Auto RPH SISTEN
 on:
   schedule:

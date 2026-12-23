@@ -6,6 +6,7 @@ import { Printer, X, FileText, Calendar, Clock, BookOpen, Layers, CheckCircle2, 
 import html2canvas from 'html2canvas';
 import { appendWeek, loadLogo, newRphPdf } from '../services/rphPdf';
 import { useBranding } from '../services/brandingService';
+import { fmtDateTime } from '../services/observationService';
 import { printPdfBlob, saveBlob } from '../services/pdfOutput';
 import { subjectLanguage } from '../services/geminiService';
 const isIslamSubject = (s?: string) => subjectLanguage(s) === 'JAWI';
@@ -237,7 +238,7 @@ const ERPHPreview: React.FC<ERPHPreviewProps> = ({ erphs, onBack, onSubmit, hide
                   )}
                 </td>
               </tr>
-              {(erph.status === ERPHStatus.REVIEWED || erph.status === ERPHStatus.SELESAI) && (erph.observationComment || erph.isObservation) && (
+              {(erph.observedBy || erph.observationComment) && (
                 <tr className="border-t-2 border-emerald-100 bg-emerald-50/30">
                   <td className={`p-3 font-bold bg-emerald-50/50 uppercase align-top text-emerald-700 ${isPendidikanIslam ? 'font-jawi text-lg' : ''}`}>
                     {labels.observationComment}
@@ -255,7 +256,7 @@ const ERPHPreview: React.FC<ERPHPreviewProps> = ({ erphs, onBack, onSubmit, hide
                             <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">{erph.observerDesignation}</p>
                           )}
                           {erph.observedAt && (
-                            <p className="text-[9px] font-medium text-emerald-500 mt-0.5">{new Date(erph.observedAt).toLocaleDateString('ms-MY', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+                            <p className="text-[9px] font-medium text-emerald-500 mt-0.5">Dicerap: {fmtDateTime(erph.observedAt)}</p>
                           )}
                         </div>
                       </div>

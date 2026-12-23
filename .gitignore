@@ -1,0 +1,10 @@
+node_modules/
+dist/
+database.sqlite
+.env*
+functions/node_modules/
+functions/lib/
+_backup_sebelum_autorph_2026-10-08/
+Claude outputs/
+.vercel
+UPLOAD_KE_GITHUB/

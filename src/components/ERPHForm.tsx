@@ -1,7 +1,8 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { UserProfile, ERPHData, ERPHStatus, MasterData, ScheduleSlot, DskpDocument, RptDocument, PdpcException } from '../types';
+import { UserProfile, ERPHData, ERPHStatus, MasterData, ScheduleSlot, DskpDocument, RptDocument, BankRphDocument, PdpcException } from '../types';
+import { buildDbContent, findBankDoc } from '../services/dbEngine';
 import { planLesson, lessonPosition, findRptDoc, findDskpDoc, lastSpFor, normDay, isFutureWeek, exceptionFor, enrolmentFor } from '../services/autoRphCore';
 import { applyAttendance, attendanceLabel } from '../services/geminiService';
 import { reasonLabel } from '../services/pdpcService';
@@ -32,6 +33,9 @@ interface ERPHFormProps {
   onSaved?: (data: ERPHData, mode: 'close' | 'next') => void;
   /** RPT (Firestore) — untuk isi automatik Tajuk/Bidang/SK/SP */
   rptDocs?: RptDocument[];
+  /** Database SSEMJ: Bank RPH + enjin (DATABASE = tanpa AI) */
+  bankDocs?: BankRphDocument[];
+  engine?: 'DATABASE' | 'GEMINI';
   /** true = slot kosong diisi automatik (RPT/DSKP + Gemini) sebaik dibuka */
   autoFill?: boolean;
   /** PdPC tidak dapat dijalankan (kursus, MC ...) — refleksi automatik */
@@ -40,7 +44,7 @@ interface ERPHFormProps {
   classSizes?: Record<string, { count: number }>;
 }
 
-const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData, erphs = [], masterSchedule = [], initialData, dskpDocs = [], embedded = false, onSaved, rptDocs = [], autoFill = true, pdpcExceptions = [], classSizes = {} }) => {
+const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData, erphs = [], masterSchedule = [], initialData, dskpDocs = [], embedded = false, onSaved, rptDocs = [], bankDocs = [], engine = 'DATABASE', autoFill = true, pdpcExceptions = [], classSizes = {} }) => {
   const bbmOptions = masterData.bbmOptions || [
     'Buku Teks',
     'Nota',
@@ -470,6 +474,23 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
     const field = joinField(curTema, bidang || '');
     setSelectedSKs(sks); setSelectedSPs(sps);
     setFormData(prev => ({ ...prev, title, field, sk: sks.join('; '), sp: sps.join('; ') }));
+    // ---- Mod Database SSEMJ: kandungan dari RPT + Bank RPH, tanpa AI ----
+    if (withAi && engine === 'DATABASE') {
+      const lang = effectiveLanguage(formData.subject, formData.language);
+      const c = buildDbContent(findBankDoc(bankDocs, formData.subject, formData.className), {
+        subject: formData.subject, title, sk: sks.join('; '), sp: sps.join('; '), objective: plan.objective, notes: plan.notes,
+        week: Number(formData.week) || null, language: lang, enrolment: enrolment || undefined,
+      });
+      setFormData(prev => ({
+        ...prev, language: lang, objective: c.objective, activities: c.activities,
+        reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : c.reflection, bbm: 'Lain-lain (nyatakan)',
+      }));
+      setCustomBbm(c.bbm);
+      setAutoMsg(c.source === 'BANK'
+        ? `📚 RPH diisi dari ${plan.source} + Bank RPH SSEMJ (${c.matchedBy}). Semak & tekan Simpan.`
+        : `📝 RPH diisi dari ${plan.source} + templat ayat (SP ini belum ada dalam Bank RPH) — sila semak/sunting, atau tekan JANA AI.`);
+      return;
+    }
     setAutoMsg(`🤖 Diisi dari ${plan.source}${withAi && getGeminiKey() ? ' — Gemini sedang menjana objektif & aktiviti...' : ''}`);
 
     if (!withAi) return;
@@ -940,7 +961,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                   className="flex-1 sm:flex-none justify-center bg-amber-400 text-slate-900 px-4 py-3 sm:py-2 rounded-xl font-black text-[10px] uppercase flex items-center gap-2 hover:bg-amber-300 transition-all disabled:opacity-50"
                 >
                   {loading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-                  AUTO ISI (RPT + AI)
+                  {engine === 'DATABASE' ? 'AUTO ISI (RPT + DATABASE)' : 'AUTO ISI (RPT + AI)'}
                 </button>
                 {loading && (
                   <button type="button" onClick={stopGeneration} title="Henti penjanaan Gemini"

@@ -12,6 +12,9 @@ interface ReviewFormProps {
   onReviewerInfoChange: (name: string, designation: string) => void;
   isObservation?: boolean;
   setIsObservation?: (val: boolean) => void;
+  /** Nilai sedia ada (cth membuka semula pencerapan yang telah diisi) */
+  initialReviewerName?: string;
+  initialReviewerDesignation?: string;
 }
 
 const ReviewForm: React.FC<ReviewFormProps> = ({ 
@@ -22,15 +25,18 @@ const ReviewForm: React.FC<ReviewFormProps> = ({
   setReviewSignature,
   onReviewerInfoChange,
   isObservation = false,
-  setIsObservation
+  setIsObservation,
+  initialReviewerName,
+  initialReviewerDesignation,
 }) => {
-  const [reviewerName, setReviewerName] = useState(user.name);
-  const [reviewerDesignation, setReviewerDesignation] = useState(user.designation);
+  const [reviewerName, setReviewerName] = useState(initialReviewerName || user.name);
+  const [reviewerDesignation, setReviewerDesignation] = useState(initialReviewerDesignation || user.designation);
   const [otherReviewerName, setOtherReviewerName] = useState('');
   const [otherReviewerDesignation, setOtherReviewerDesignation] = useState('');
 
-  const [selectedComment, setSelectedComment] = useState('Sila pilih ulasan...');
-  const [otherComment, setOtherComment] = useState('');
+  // Ulasan sedia ada → pilih dalam senarai, atau "Lain-lain" dengan teks asal
+  const [selectedComment, setSelectedComment] = useState(() => (reviewComment && reviewComment.trim() ? '__INIT__' : 'Sila pilih ulasan...'));
+  const [otherComment, setOtherComment] = useState(reviewComment || '');
 
   // Load saved signatures from localStorage
   const [savedSignatures, setSavedSignatures] = useState<Record<string, string>>(() => {
@@ -51,8 +57,14 @@ const ReviewForm: React.FC<ReviewFormProps> = ({
     'Lain-lain:Nyatakan'
   ];
 
+  useEffect(() => {
+    if (selectedComment !== '__INIT__') return;
+    setSelectedComment(commentOptions.includes(reviewComment) ? reviewComment : 'Lain-lain:Nyatakan');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const reviewerNameOptions = useMemo(() => {
-    const names = [user.name, ...OFFICIAL_REVIEWERS.map(r => r.name), 'LAIN-LAIN'];
+    const names = [user.name, ...(initialReviewerName ? [initialReviewerName] : []), ...OFFICIAL_REVIEWERS.map(r => r.name), 'LAIN-LAIN'];
     return Array.from(new Set(names));
   }, [user.name]);
 
@@ -97,6 +109,7 @@ const ReviewForm: React.FC<ReviewFormProps> = ({
   }, [reviewerName, otherReviewerName, reviewerDesignation, otherReviewerDesignation, onReviewerInfoChange]);
 
   useEffect(() => {
+    if (selectedComment === '__INIT__') return;
     if (selectedComment === 'Lain-lain:Nyatakan') {
       setReviewComment(otherComment);
     } else if (selectedComment === 'Sila pilih ulasan...') {

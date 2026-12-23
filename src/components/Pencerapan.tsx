@@ -3,16 +3,24 @@ import { UserProfile, ERPHData, ERPHStatus } from '../types';
 import { ChevronLeft, Search, Calendar, Clock, BookOpen, MapPin, ShieldCheck, User, CheckCircle2, Eye, X } from 'lucide-react';
 import ReviewForm from './ReviewForm';
 import ERPHPreview from './ERPHPreview';
+import { ObservationDoc, fmtDateTime } from '../services/observationService';
 
 interface PencerapanProps {
   user: UserProfile;
   teachers: any[];
   erphs: ERPHData[];
   onBack: () => void;
-  onSubmitObservation: (erphId: string, status: ERPHStatus, comment: string, signature: string, reviewerName: string, reviewerDesignation: string, isObservation?: boolean) => void;
+  observations?: ObservationDoc[];
+  onSubmitObservation: (erph: ERPHData, input: { comment: string; signature: string; observedBy: string; observerDesignation: string }) => Promise<void>;
+  onDeleteObservation?: (erphId: string) => Promise<void>;
+  /** Buka terus RPH ini (dari Rekod Pencerapan → Sunting) */
+  initialErphId?: string | null;
 }
 
-const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, onSubmitObservation }) => {
+const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, onSubmitObservation, onDeleteObservation, observations = [], initialErphId }) => {
+  const obsById = useMemo(() => new Map(observations.map(o => [o.erphId, o])), [observations]);
+  const [selectedSubject, setSelectedSubject] = useState<string>('');
+  const [saving, setSaving] = useState(false);
   const [step, setStep] = useState<'SELECT_TEACHER' | 'SELECT_RPH' | 'REVIEW'>('SELECT_TEACHER');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedTeacher, setSelectedTeacher] = useState<any | null>(null);
@@ -64,15 +72,30 @@ const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, 
     return Array.from(weeks).sort((a, b) => b - a); // Sort descending
   }, [teacherErphs]);
 
-  const filteredErphsByWeek = useMemo(() => {
-    if (selectedWeek === null) return teacherErphs;
-    return teacherErphs.filter(e => e.week === selectedWeek);
-  }, [teacherErphs, selectedWeek]);
+  const teacherSubjects = useMemo(() => Array.from(new Set(teacherErphs.map(e => e.subject).filter(Boolean))).sort(), [teacherErphs]);
+  const filteredErphsByWeek = useMemo(() => teacherErphs
+    .filter(e => selectedWeek === null || Number(e.week) === selectedWeek)
+    .filter(e => !selectedSubject || e.subject === selectedSubject)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.startTime).localeCompare(String(b.startTime))),
+  [teacherErphs, selectedWeek, selectedSubject]);
+
+  // Dari Rekod Pencerapan → Sunting: buka terus RPH berkenaan
+  React.useEffect(() => {
+    if (!initialErphId) return;
+    const e = erphs.find(x => x.id === initialErphId);
+    if (!e) return;
+    const t = teachers.find(t => String(t.id).toLowerCase() === String(e.teacherId).toLowerCase() || String(t.name).toLowerCase() === String(e.teacherName).toLowerCase()) || { id: e.teacherId, name: e.teacherName };
+    setSelectedTeacher(t);
+    setSelectedWeek(Number(e.week) || null);
+    handleErphSelect(e);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialErphId]);
 
   const handleTeacherSelect = (teacher: any) => {
     setSelectedTeacher(teacher);
     setStep('SELECT_RPH');
     setSelectedWeek(null);
+    setSelectedSubject('');
   };
 
   const handleErphSelect = (erph: ERPHData) => {
@@ -86,26 +109,26 @@ const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, 
     setStep('REVIEW');
   };
 
-  const handleSubmit = () => {
-    if (!selectedErph) return;
-    if (!reviewSignature) {
-      alert("Sila masukkan tandatangan digital anda.");
-      return;
-    }
-    
-    onSubmitObservation(
-      selectedErph.id,
-      ERPHStatus.REVIEWED,
-      reviewComment,
-      reviewSignature,
-      reviewerInfo.name,
-      reviewerInfo.designation,
-      true // isObservation
-    );
-    
-    alert("Pencerapan berjaya disahkan dan dihantar!");
-    setStep('SELECT_RPH');
-    setSelectedErph(null);
+  const handleSubmit = async () => {
+    if (!selectedErph || saving) return;
+    if (!reviewComment || !reviewComment.trim() || reviewComment === 'Sila pilih ulasan...') { alert("Sila isi ulasan pencerapan."); return; }
+    if (!reviewSignature) { alert("Sila masukkan tandatangan digital anda."); return; }
+    setSaving(true);
+    try {
+      await onSubmitObservation(selectedErph, { comment: reviewComment.trim(), signature: reviewSignature, observedBy: reviewerInfo.name, observerDesignation: reviewerInfo.designation || '' });
+      alert("✅ Pencerapan disimpan. Ulasan & tandatangan akan terpapar pada RPH dan PDF mingguan guru.");
+      setStep('SELECT_RPH');
+      setSelectedErph(null);
+    } catch (e: any) {
+      alert("Gagal simpan pencerapan: " + (e?.message || e));
+    } finally { setSaving(false); }
+  };
+  const handleDelete = async () => {
+    if (!selectedErph || !onDeleteObservation) return;
+    if (!confirm('Padam rekod pencerapan bagi RPH ini? Ulasan & tandatangan akan dibuang daripada RPH guru.')) return;
+    setSaving(true);
+    try { await onDeleteObservation(selectedErph.id); setStep('SELECT_RPH'); setSelectedErph(null); }
+    catch (e: any) { alert('Gagal padam: ' + (e?.message || e)); } finally { setSaving(false); }
   };
 
   return (
@@ -226,6 +249,12 @@ const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, 
 
             <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
               <div className="lg:col-span-1 space-y-4">
+                <h3 className="text-xs font-black text-slate-900 uppercase tracking-widest px-2">Pilih Subjek</h3>
+                <select value={selectedSubject} onChange={e => setSelectedSubject(e.target.value)}
+                  className="w-full p-4 bg-white border border-slate-200 rounded-2xl text-xs font-bold outline-none premium-shadow">
+                  <option value="">Semua subjek</option>
+                  {teacherSubjects.map(s => <option key={s} value={s}>{s}</option>)}
+                </select>
                 <h3 className="text-xs font-black text-slate-900 uppercase tracking-widest px-2">Pilih Minggu</h3>
                 <div className="bg-white rounded-[2rem] premium-shadow border border-slate-100 overflow-hidden">
                   <button
@@ -263,7 +292,7 @@ const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, 
                           <div className="bg-indigo-50 text-indigo-600 px-3 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest">
                             {erph.date ? new Date(erph.date).toLocaleDateString('ms-MY', { day: '2-digit', month: 'short' }) : erph.day}
                           </div>
-                          {erph.observedBy ? (
+                          {(obsById.has(erph.id) || erph.observedBy) ? (
                             <div className="bg-emerald-50 text-emerald-600 px-2 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest flex items-center gap-1">
                               <CheckCircle2 size={12} /> Dicerap
                             </div>
@@ -280,8 +309,13 @@ const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, 
                         <div className="space-y-2 mb-6 flex-1">
                           <div className="flex items-center gap-2 text-[10px] font-bold text-slate-400 uppercase">
                             <Clock size={14} className="text-indigo-400" />
-                            {erph.startTime} - {erph.endTime}
+                            {erph.day} • {erph.startTime} - {erph.endTime} • M{erph.week}
                           </div>
+                          {(obsById.get(erph.id)?.observedAt || erph.observedAt) && (
+                            <div className="text-[10px] font-bold text-emerald-700">
+                              Dicerap oleh {obsById.get(erph.id)?.observedBy || erph.observedBy} • {fmtDateTime(obsById.get(erph.id)?.observedAt || erph.observedAt)}
+                            </div>
+                          )}
                           <div className="flex items-center gap-2 text-[10px] font-bold text-slate-400 uppercase">
                             <BookOpen size={14} className="text-indigo-400" />
                             <span className="truncate">{erph.title || 'Tiada Tajuk'}</span>
@@ -292,7 +326,7 @@ const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, 
                           onClick={() => handleErphSelect(erph)}
                           className="w-full py-3 bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-600 transition-colors mt-auto"
                         >
-                          Pilih Untuk Pencerapan
+                          {(obsById.has(erph.id) || erph.observedBy) ? 'Lihat / Kemas Kini Pencerapan' : 'Pilih Untuk Pencerapan'}
                         </button>
                       </div>
                     ))
@@ -328,6 +362,13 @@ const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, 
               <div className="space-y-4">
                 <h3 className="text-xs font-black text-slate-900 uppercase tracking-widest px-2">Borang Pencerapan</h3>
                 <div className="bg-white rounded-[2.5rem] premium-shadow border border-slate-100 p-8">
+                  <div className="mb-6 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
+                    <p><b>Guru:</b> {selectedErph.teacherName}</p>
+                    <p><b>PdP:</b> {selectedErph.subject} • {selectedErph.className} {selectedErph.classTitle} • {selectedErph.day}, {selectedErph.date} • {selectedErph.startTime}–{selectedErph.endTime} • Minggu {selectedErph.week}</p>
+                    {(obsById.get(selectedErph.id) || selectedErph.observedAt) && (
+                      <p className="text-emerald-700 font-bold">Telah dicerap oleh {obsById.get(selectedErph.id)?.observedBy || selectedErph.observedBy} pada {fmtDateTime(obsById.get(selectedErph.id)?.observedAt || selectedErph.observedAt)}{obsById.get(selectedErph.id)?.firstObservedAt && obsById.get(selectedErph.id)?.firstObservedAt !== obsById.get(selectedErph.id)?.observedAt ? ` (kali pertama ${fmtDateTime(obsById.get(selectedErph.id)?.firstObservedAt)})` : ''}</p>
+                    )}
+                  </div>
                   <ReviewForm 
                     user={user}
                     reviewComment={reviewComment}
@@ -335,16 +376,23 @@ const Pencerapan: React.FC<PencerapanProps> = ({ user, teachers, erphs, onBack, 
                     reviewSignature={reviewSignature}
                     setReviewSignature={setReviewSignature}
                     onReviewerInfoChange={handleReviewerInfoChange}
+                    initialReviewerName={selectedErph.observedBy || undefined}
+                    initialReviewerDesignation={selectedErph.observerDesignation || undefined}
+                    key={selectedErph.id}
                   />
                   
                   <div className="pt-8 mt-8 border-t border-slate-100">
                     <button 
                       onClick={handleSubmit}
-                      className="w-full h-16 bg-indigo-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-3 hover:bg-indigo-700 shadow-xl shadow-indigo-100 transition-all active:scale-95"
+                      disabled={saving}
+                      className="w-full h-16 disabled:opacity-50 bg-indigo-600 text-white rounded-2xl font-black text-xs uppercase tracking-widest flex items-center justify-center gap-3 hover:bg-indigo-700 shadow-xl shadow-indigo-100 transition-all active:scale-95"
                     >
                       <ShieldCheck size={20} />
-                      Sahkan & Hantar Pencerapan
+                      {saving ? 'Menyimpan...' : 'Sahkan & Hantar Pencerapan'}
                     </button>
+                    {onDeleteObservation && (obsById.has(selectedErph.id)) && (
+                      <button onClick={handleDelete} disabled={saving} className="mt-3 w-full h-12 rounded-2xl border border-rose-200 text-rose-600 font-black text-[10px] uppercase tracking-widest hover:bg-rose-50">Padam Pencerapan</button>
+                    )}
                   </div>
                 </div>
               </div>

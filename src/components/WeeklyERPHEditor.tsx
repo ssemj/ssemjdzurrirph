@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, CheckCircle2, AlertTriangle, Circle, Copy, Plus, X, SendHorizontal, ChevronRight, Clock, Sparkles, Loader2, Trash2 } from 'lucide-react';
 import ERPHForm from './ERPHForm';
 import CopyRphModal, { CopyTarget, cleanCopy } from './CopyRphModal';
-import { AcademicCalendar, DskpDocument, ERPHData, ERPHStatus, MasterData, PdpcException, RptDocument, ScheduleSlot, UserProfile } from '../types';
+import { AcademicCalendar, DskpDocument, ERPHData, ERPHStatus, MasterData, PdpcException, RptDocument, BankRphDocument, ScheduleSlot, UserProfile } from '../types';
 import { weekToMonday, dateToWeek, holidayOn } from '../services/calendarService';
 import { WEEKS } from '../constants';
 
@@ -49,6 +49,9 @@ interface Props {
   masterData: MasterData;
   dskpDocs?: DskpDocument[];
   rptDocs?: RptDocument[];
+  /** Database SSEMJ (Bank RPH) & enjin penjanaan guru */
+  bankDocs?: BankRphDocument[];
+  engine?: 'DATABASE' | 'GEMINI';
   /** Status penjanaan AI pukal & tindakan */
   autoRun?: { running: boolean; message: string; done: number; total: number };
   onGenerateWeek?: (date: string) => void;
@@ -76,7 +79,7 @@ interface Props {
 }
 
 const WeeklyERPHEditor: React.FC<Props> = ({
-  user, masterData, dskpDocs = [], rptDocs = [], autoRun, onGenerateWeek, onStopAuto, deletedErphs = [], pdpcExceptions = [], classSizes = {}, onDelete, onSkipSlot, erphs, masterSchedule, initialErph, initialWeek, onSave, onSaveMany, calendar, onClose, onPreviewWeek,
+  user, masterData, dskpDocs = [], rptDocs = [], bankDocs = [], engine = 'DATABASE', autoRun, onGenerateWeek, onStopAuto, deletedErphs = [], pdpcExceptions = [], classSizes = {}, onDelete, onSkipSlot, erphs, masterSchedule, initialErph, initialWeek, onSave, onSaveMany, calendar, onClose, onPreviewWeek,
 }) => {
   const isMine = (e: ERPHData) =>
     String(e.teacherId || '').trim().toLowerCase() === String(user.id || '').trim().toLowerCase() ||
@@ -494,6 +497,8 @@ const WeeklyERPHEditor: React.FC<Props> = ({
                 masterData={masterData}
                 dskpDocs={dskpDocs}
                 rptDocs={rptDocs}
+                bankDocs={bankDocs}
+                engine={engine}
                 pdpcExceptions={pdpcExceptions}
                 classSizes={classSizes}
                 erphs={erphs}

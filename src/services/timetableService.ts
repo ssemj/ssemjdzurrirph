@@ -6,7 +6,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
 import { AutoPilotSettings, ScheduleSlot, TeacherTimetable } from '../types';
 
-export const DEFAULT_AUTOPILOT: AutoPilotSettings = { enabled: true, leadHours: 12, language: 'BM', skipManagement: false };
+export const DEFAULT_AUTOPILOT: AutoPilotSettings = { enabled: true, leadHours: 12, language: 'BM', skipManagement: false, engine: 'DATABASE', geminiSchedule: 'HARIAN' };
 
 const withTimeout = <T,>(p: Promise<T>, ms = 15000): Promise<T> =>
   Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('Firestore tidak memberi respons')), ms))]);
