@@ -1,4 +1,5 @@
 
+import SearchSelect from './SearchSelect';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, ERPHData, ERPHStatus, MasterData, ScheduleSlot, DskpDocument, RptDocument, BankRphDocument, PdpcException } from '../types';
@@ -301,14 +302,6 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
     setFormData(prev => ({ ...prev, ...updates }));
   };
 
-  const CUSTOM = '__CUSTOM__';
-  /** Pilih daripada senarai, atau taip sendiri jika pilih "Taip sendiri". */
-  const pickFree = (value: string, label: string, apply: (v: string) => void) => {
-    if (value !== CUSTOM) { apply(value); return; }
-    const typed = window.prompt(`Taip ${label}:`);
-    if (typed && typed.trim()) apply(typed.trim());
-  };
-
   // Kemas kini secara fungsian supaya penambahan berturut-turut (cth selepas AI) tidak hilang
   const handleAddSK = (sk: string) => {
     if (!sk) return;
@@ -461,7 +454,13 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       position: slot ? lessonPosition(mySlots, slot) : { index: 0, total: 1 },
       lastSp: slot ? lastSpFor(erphs, user.id, slot, formData.date || '') : undefined,
     });
-    if (!plan) { setAutoMsg(`⚠ Tiada RPT atau DSKP untuk ${formData.subject} ${formData.className}. Muat naik di menu RPH Automatik AI.`); return; }
+    if (!plan) {
+      // RPT ada tetapi minggu ini kosong (cuti / peperiksaan / orientasi) — bukan RPT tiada
+      setAutoMsg(rpt?.rows?.length
+        ? `ℹ RPT ${formData.subject} ${formData.className} tiada kandungan untuk Minggu ${formData.week || '?'} (cuti / peperiksaan / orientasi). Isi SK & SP secara manual jika ada PdP.`
+        : `⚠ Tiada RPT atau DSKP untuk ${formData.subject} ${formData.className}. Muat naik di menu RPH Automatik AI.`);
+      return;
+    }
 
     // Padankan teks RPT dengan pilihan dropdown DSKP (ikut nombor SK/SP)
     const allSps = Object.values(formOpts.skIndex).flatMap(m => Object.keys(m || {}));
@@ -788,26 +787,21 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                <div className="space-y-1.5">
                 <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest ${isPendidikanIslam ? 'font-jawi text-lg' : ''}`}>{labels.subject}</label>
-                <select className="w-full p-3.5 bg-white border border-slate-200 rounded-xl font-extrabold text-xs outline-none" value={String(formData.subject ?? '')} onChange={e => handleFieldChange('subject', e.target.value)}>
-                  <option value="">Pilih Subjek</option>
-                  {masterData.subjects.map(s => <option key={s} value={s}>{s}</option>)}
-                </select>
+                <SearchSelect className="w-full p-3.5 bg-white border border-slate-200 rounded-xl font-extrabold text-xs outline-none" value={String(formData.subject ?? '')}
+                  placeholder="Pilih Subjek" options={Array.from(new Set([...(formData.subject ? [String(formData.subject)] : []), ...masterData.subjects]))}
+                  onChange={v => handleFieldChange('subject', masterData.subjects.includes(v) ? v : v.toUpperCase())} />
                </div>
                <div className="space-y-1.5">
                 <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest ${isPendidikanIslam ? 'font-jawi text-lg' : ''}`}>{labels.form}</label>
-                <select className="w-full p-3.5 bg-white border border-slate-200 rounded-xl font-extrabold text-xs outline-none disabled:opacity-30" disabled={!formData.subject} value={String(formData.className ?? '')} onChange={e => pickFree(e.target.value, 'Tingkatan', v => handleFieldChange('className', v))}>
-                  <option value="">Pilih Tingkatan</option>
-                  {Array.from(new Set([...(isPengurusan ? ['GURU'] : []), ...(formData.className ? [formData.className] : []), ...availableForms])).map(f => <option key={f} value={f}>{f}</option>)}
-                  <option value={CUSTOM}>✎ Taip sendiri...</option>
-                </select>
+                <SearchSelect className="w-full p-3.5 bg-white border border-slate-200 rounded-xl font-extrabold text-xs outline-none" disabled={!formData.subject} value={String(formData.className ?? '')}
+                  placeholder="Pilih Tingkatan" options={Array.from(new Set([...(isPengurusan ? ['GURU'] : []), ...(formData.className ? [String(formData.className)] : []), ...availableForms]))}
+                  onChange={v => handleFieldChange('className', v)} />
                </div>
                <div className="space-y-1.5">
                 <label className={`text-[9px] font-black text-blue-600 uppercase ml-1 tracking-widest ${isPendidikanIslam ? 'font-jawi text-lg' : ''}`}>{labels.className}</label>
-                <select className="w-full p-3.5 bg-blue-50/50 border border-blue-100 rounded-xl font-black text-xs outline-none" disabled={!formData.className} value={String(formData.classTitle ?? '')} onChange={e => pickFree(e.target.value, 'Nama Kelas', v => handleFieldChange('classTitle', v))}>
-                  <option value="">Pilih Nama Kelas</option>
-                  {Array.from(new Set([...(isPengurusan ? ['GURU'] : []), ...(formData.classTitle ? [formData.classTitle] : []), ...availableClassTitles])).map(ct => <option key={ct} value={ct}>{ct}</option>)}
-                  <option value={CUSTOM}>✎ Taip sendiri...</option>
-                </select>
+                <SearchSelect className="w-full p-3.5 bg-blue-50/50 border border-blue-100 rounded-xl font-black text-xs outline-none" disabled={!formData.className} value={String(formData.classTitle ?? '')}
+                  placeholder="Pilih Nama Kelas" options={Array.from(new Set([...(isPengurusan ? ['GURU'] : []), ...(formData.classTitle ? [String(formData.classTitle)] : []), ...availableClassTitles]))}
+                  onChange={v => handleFieldChange('classTitle', v)} />
                </div>
             </div>
 
@@ -816,37 +810,22 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                {availableThemes.length > 0 && (
                <div className="space-y-1.5">
                 <label className="text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2"><Layers size={12}/> Tema</label>
-                <select className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
-                  value={curTema} onChange={e => pickFree(e.target.value, 'Tema', v => handleFieldChange('field', joinField(v, curBidang)))}>
-                  <option value="">Pilih Tema</option>
-                  {availableThemes.map(t => <option key={t} value={t}>{t}</option>)}
-                  <option value={CUSTOM}>✎ Taip sendiri...</option>
-                </select>
+                <SearchSelect className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
+                  value={curTema} placeholder="Pilih Tema" options={availableThemes} onChange={v => handleFieldChange('field', joinField(v, curBidang))} />
                </div>
                )}
                <div className="space-y-1.5">
                 <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Layers size={12}/> {availableThemes.length > 0 ? 'Bidang / Skill' : labels.field}</label>
-                <select className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
-                  value={curBidang} onChange={e => pickFree(e.target.value, 'Bidang', v => handleFieldChange('field', joinField(curTema, v)))}>
-                  <option value="">Pilih Bidang</option>
-                  {availableFields.map(f => <option key={f} value={f}>{f}</option>)}
-                  <option value={CUSTOM}>✎ Taip sendiri...</option>
-                </select>
+                <SearchSelect className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
+                  value={curBidang} placeholder="Pilih Bidang" options={availableFields} onChange={v => handleFieldChange('field', joinField(curTema, v))} />
                </div>
                <div className="space-y-1.5">
                 <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Edit3 size={12}/> {labels.pdpTitle}</label>
-                <select className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
-                  value={String(formData.title ?? '')} onChange={e => pickFree(e.target.value, 'Tajuk', v => handleFieldChange('title', v))}>
-                  <option value="">Pilih Tajuk</option>
-                  {isPengurusan ? (<>
-                    {formData.title && !MGMT_TAJUK.includes(formData.title) && <option value={formData.title}>{formData.title}</option>}
-                    {MGMT_TAJUK.map((t, i) => <option key={t} value={t}>{i + 1}) {t}</option>)}
-                    <option value={CUSTOM}>{MGMT_TAJUK.length + 1}) LAIN-LAIN (TAIP SENDIRI)</option>
-                  </>) : (<>
-                    {availableTitles.map(t => <option key={t} value={t}>{t}</option>)}
-                    <option value={CUSTOM}>✎ Taip sendiri...</option>
-                  </>)}
-                </select>
+                <SearchSelect className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
+                  value={String(formData.title ?? '')} placeholder="Pilih Tajuk"
+                  options={isPengurusan ? MGMT_TAJUK.map((t, i) => ({ value: t, label: `${i + 1}) ${t}` })) : availableTitles}
+                  customLabel={isPengurusan ? `${MGMT_TAJUK.length + 1}) LAIN-LAIN (TAIP SENDIRI) — taip di kotak carian` : undefined}
+                  onChange={v => handleFieldChange('title', v)} />
                </div>
             </div>
 
@@ -866,22 +845,18 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                       {skGroups.map(g => <option key={g.key} value={g.key}>{g.label}</option>)}
                     </select>
                   )}
-                  <select 
-                    className="w-full p-3 bg-white border border-slate-200 rounded-xl font-medium text-[11px] outline-none" 
-                    disabled={!formData.className} 
-                    value="" 
-                    onChange={e => pickFree(e.target.value, isPengurusan ? 'aktiviti pengurusan' : 'Standard Kandungan (SK)', isPengurusan ? addMgmtSk : handleAddSK)}
-                  >
-                    {isPengurusan ? (<>
-                      <option value="">{mgmtLoading ? 'AI sedang menjana huraian...' : 'Pilih aktiviti pengurusan (boleh lebih dari satu)'}</option>
-                      {MGMT_SK.map((sk, i) => <option key={sk} value={sk} disabled={selectedSKs.includes(sk)}>{i + 1}) {sk}</option>)}
-                      <option value={CUSTOM}>{MGMT_SK.length + 1}) LAIN-LAIN (TAIP SENDIRI)</option>
-                    </>) : (<>
-                    <option value="">{skGroup ? `Pilih SK ${skGroup === 'Lain' ? '' : skGroup + '.x'}` : 'Pilih SK (Boleh pilih lebih dari satu)'}</option>
-                    {availableSKs.filter(sk => !skGroup || skGroupKey(sk) === skGroup).map(sk => <option key={sk} value={sk}>{sk}</option>)}
-                    <option value={CUSTOM}>✎ Taip sendiri...</option>
-                    </>)}
-                  </select>
+                  <SearchSelect
+                    className="w-full p-3 bg-white border border-slate-200 rounded-xl font-medium text-[11px] outline-none"
+                    disabled={!formData.className}
+                    value=""
+                    selected={selectedSKs}
+                    placeholder={isPengurusan ? (mgmtLoading ? 'AI sedang menjana huraian...' : 'Pilih aktiviti pengurusan (boleh lebih dari satu)') : (skGroup ? `Pilih SK ${skGroup === 'Lain' ? '' : skGroup + '.x'}` : 'Pilih SK (Boleh pilih lebih dari satu)')}
+                    options={isPengurusan
+                      ? MGMT_SK.map((sk, i) => ({ value: sk, label: `${i + 1}) ${sk}`, disabled: selectedSKs.includes(sk) }))
+                      : availableSKs.filter(sk => !skGroup || skGroupKey(sk) === skGroup)}
+                    customLabel={isPengurusan ? `${MGMT_SK.length + 1}) LAIN-LAIN (TAIP SENDIRI) — taip di kotak carian` : undefined}
+                    onChange={isPengurusan ? addMgmtSk : handleAddSK}
+                  />
                   
                   {selectedSKs.length > 0 && (
                     <div className="flex flex-wrap gap-2 p-2 bg-slate-50 rounded-xl border border-slate-100">
@@ -904,27 +879,18 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                <div className="space-y-1.5">
                 <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Activity size={12}/> {labels.sp}</label>
                 <div className="space-y-2">
-                  <select 
-                    className="w-full p-3 bg-white border border-slate-200 rounded-xl font-medium text-[11px] outline-none" 
-                    disabled={!formData.className} 
-                    value="" 
-                    onChange={e => pickFree(e.target.value, 'Standard Pembelajaran (SP)', handleAddSP)}
-                  >
-                    <option value="">{selectedSKs.length ? 'Pilih SP (Boleh pilih lebih dari satu)' : 'Pilih SK dahulu, atau taip SP sendiri'}</option>
-                    {/* SP dikumpul ikut SK yang dipilih (cth 2.1 → 2.1.1, 2.1.2 ...) */}
-                    {isPengurusan && selectedSKs.filter(sk => mgmtSp[sk]).map(sk => (
-                      <optgroup key={sk} label={sk}><option value={mgmtSp[sk]}>{mgmtSp[sk]}</option></optgroup>
-                    ))}
-                    {!isPengurusan && selectedSKs.map(sk => {
-                      const sps = Object.keys(formOpts.skIndex[sk] || {}).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-                      return sps.length ? (
-                        <optgroup key={sk} label={sk}>
-                          {sps.map(sp => <option key={sp} value={sp}>{sp}</option>)}
-                        </optgroup>
-                      ) : null;
-                    })}
-                    <option value={CUSTOM}>✎ Taip sendiri...</option>
-                  </select>
+                  {/* SP dikumpul ikut SK yang dipilih (cth 2.1 → 2.1.1, 2.1.2 ...) */}
+                  <SearchSelect
+                    className="w-full p-3 bg-white border border-slate-200 rounded-xl font-medium text-[11px] outline-none"
+                    disabled={!formData.className}
+                    value=""
+                    selected={selectedSPs}
+                    placeholder={selectedSKs.length ? 'Pilih SP (Boleh pilih lebih dari satu)' : 'Pilih SK dahulu, atau taip SP sendiri'}
+                    options={isPengurusan
+                      ? selectedSKs.filter(sk => mgmtSp[sk]).map(sk => ({ value: mgmtSp[sk], group: sk }))
+                      : selectedSKs.flatMap(sk => Object.keys(formOpts.skIndex[sk] || {}).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(sp => ({ value: sp, group: sk })))}
+                    onChange={handleAddSP}
+                  />
                   
                   {selectedSPs.length > 0 && (
                     <div className="flex flex-wrap gap-2 p-2 bg-slate-50 rounded-xl border border-slate-100">
