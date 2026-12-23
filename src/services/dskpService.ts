@@ -149,8 +149,12 @@ export async function saveDskpOptions(subject: string, form: string, options: Ds
 
 /** Gabung pilihan bebas dengan item daripada hierarki (supaya pilihan lama tidak hilang). */
 export function getFormOptions(master: MasterData, docs: DskpDocument[], subject?: string, form?: string) {
-  const branch: Record<string, any> = (subject && form && master.hierarchy?.[subject]?.[form]) || {};
-  const opt = docs.find(d => d.subject === subject && d.form === form)?.options || {};
+  // Padanan Tingkatan longgar: "TINGKATAN 4" = "Tingkatan 4" = "4" = "T4"
+  const fnum = (f?: string) => String(f || '').trim().toUpperCase().replace(/^(TINGKATAN|TING\.?|TKT\.?|T)\s*/, '');
+  const subjTree = (subject && master.hierarchy?.[subject]) || {};
+  const formKey = form ? (form in subjTree ? form : Object.keys(subjTree).find(k => fnum(k) === fnum(form))) : undefined;
+  const branch: Record<string, any> = (formKey && subjTree[formKey]) || {};
+  const opt = (docs.find(d => d.subject === subject && d.form === form) || docs.find(d => d.subject === subject && fnum(d.form) === fnum(form)))?.options || {};
   const uniq = (a: string[]) => Array.from(new Set(a.filter(Boolean)));
   const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
   const hierTitles = Object.keys(branch).sort(natural);

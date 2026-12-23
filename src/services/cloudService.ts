@@ -32,7 +32,7 @@ const withTimeout = <T,>(p: Promise<T>, ms = 20000): Promise<T> =>
   Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('Firestore tidak memberi respons')), ms))]);
 
 // ---------------- Data induk (settings/masterData) ----------------
-const PART = 700_000;   // had dokumen Firestore 1 MB → pecah JSON besar
+const PART = 300_000;   // had dokumen Firestore 1 MiB (bait UTF-8; Jawi = 2–3 bait/aksara) → pecah JSON besar
 
 export async function saveMasterDataFs(m: MasterData, by = ''): Promise<void> {
   const json = JSON.stringify({ ...m, lastUpdated: new Date().toISOString() });
@@ -81,9 +81,9 @@ export async function migrateSheetToFirebase(
     add.slice(i, i + 400).forEach(t => batch.set(doc(db, 'teachers', t.login.replace(/\//g, '_')), t));
     await withTimeout(batch.commit());
   }
-  // DSKP kini di koleksi dskp — hierarki lama tidak perlu dibawa (elak dokumen terlalu besar)
+  // Hierarki DSKP (Tema / Bidang / Tajuk / SK / SP untuk dropdown) dibawa bersama — dipecah jika besar
   const masterSaved = !!(master?.subjects?.length);
-  if (masterSaved) await saveMasterDataFs({ ...master, hierarchy: {} }, by);
+  if (masterSaved) await saveMasterDataFs({ ...master, hierarchyRestoredAt: new Date().toISOString() } as MasterData, by);
   return { teachersAdded: add.length, teachersTotal: existing.size + add.length, masterSaved };
 }
 
@@ -99,10 +99,28 @@ export async function loadTeachers2027(): Promise<NewTeacher[]> {
  * Hasilkan objek dengan bentuk sama seperti respons GAS lama, supaya logik App sedia ada tidak berubah.
  * Admin: semua RPH tahun aktif (tarikh ≥ 1 Jan). Guru: RPH sendiri (dibaca berasingan dalam App).
  */
-export async function loadCloudFromFirebase(opts: { isAdmin: boolean; userId?: string }) {
+/**
+ * Pembaikan sekali: pindahan awal 2027 tidak membawa hierarki DSKP (dropdown Tema/Bidang/Tajuk/SK/SP kosong).
+ * Ambil semula hierarki dari GAS lama (baca sahaja) dan simpan ke Firebase. Tidak diulang selepas berjaya.
+ */
+async function withHierarchy(master: MasterData | null, legacyGasUrl?: string, by = ''): Promise<MasterData | null> {
+  if (!master || !legacyGasUrl) return master;
+  if ((master as any).hierarchyRestoredAt || Object.keys(master.hierarchy || {}).length) return master;
+  try {
+    const r = await fetch(`${legacyGasUrl}${legacyGasUrl.includes('?') ? '&' : '?'}t=${Date.now()}`, { redirect: 'follow' });
+    const j = await r.json();
+    const h = j?.masterData?.hierarchy;
+    if (!h || typeof h !== 'object' || !Object.keys(h).length) return master;
+    const next = { ...master, hierarchy: h, hierarchyRestoredAt: new Date().toISOString() } as MasterData;
+    await saveMasterDataFs(next, by || 'pemulihan hierarki DSKP');
+    return next;
+  } catch (e) { console.warn('Gagal memulihkan hierarki DSKP:', e); return master; }
+}
+
+export async function loadCloudFromFirebase(opts: { isAdmin: boolean; userId?: string; legacyGasUrl?: string }) {
   const year = getActiveYear() || String(new Date().getFullYear());
   const [master, teachers, notifs, erphs] = await Promise.all([
-    loadMasterDataFs().catch(() => null),
+    loadMasterDataFs().catch(() => null).then(m => withHierarchy(m, opts.legacyGasUrl, opts.userId)),
     loadTeachers2027(),
     getDocs(query(collection(db, 'app_notifications'), orderBy('createdAt', 'desc'), limit(300)))
       .then(s => s.docs.map(d => { const x = d.data() as any; delete x.createdAt; return x as AppNotification; }))

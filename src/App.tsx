@@ -447,7 +447,7 @@ const App: React.FC = () => {
       // --- END FIREBASE INJECTION ---
 
       const data: any = fbOnly
-        ? await loadCloudFromFirebase({ isAdmin: user?.role === UserRole.ADMIN, userId: user?.id })
+        ? await loadCloudFromFirebase({ isAdmin: user?.role === UserRole.ADMIN, userId: user?.id, legacyGasUrl: GAS_WEB_APP_URL })
         : await fetchRobust(GAS_WEB_APP_URL);
       const secondaryData = fbOnly ? null : await fetchRobust(SECONDARY_GAS_URL).catch(() => null);
 
