@@ -5,6 +5,7 @@
 // Sumber: Excel/CSV dimuat naik, ATAU Google Sheet (pautan) diimport terus.
 // ============================================================
 import { collection, deleteDoc, doc, getDocs, setDoc } from 'firebase/firestore';
+import { cachedCollection, bumpVersion } from './fsCache';
 import { db } from '../firebaseConfig';
 import type { BankRphDocument, BankRphRow, SsemjDocLink } from '../types';
 import { docKey } from './autoRphCore';
@@ -33,7 +34,7 @@ const cleanRows = (rows: BankRphRow[]): BankRphRow[] => {
 };
 
 export async function loadAllBank(): Promise<BankRphDocument[]> {
-  const snap = await withTimeout(getDocs(collection(db, BANK)));
+  const snap = { docs: await withTimeout(cachedCollection(BANK)) };
   return snap.docs.map(d => {
     const x = d.data() as any;
     return { id: d.id, subject: x.subject, form: x.form, year: x.year || '', rows: Array.isArray(x.rows) ? x.rows : [], sourceFile: x.sourceFile, updatedAt: x.updatedAt, updatedBy: x.updatedBy };
@@ -50,14 +51,15 @@ export async function saveBank(input: { subject: string; form: string; rows: Ban
   };
   payload.rowCount = payload.rows.length;
   await withTimeout(setDoc(doc(db, BANK, id), payload));
+  await bumpVersion(BANK);
   return { id, ...payload };
 }
 
-export const deleteBank = (id: string) => withTimeout(deleteDoc(doc(db, BANK, id)));
+export const deleteBank = (id: string) => withTimeout(deleteDoc(doc(db, BANK, id))).then(() => bumpVersion(BANK));
 
 // ---------------- Pautan dokumen (Google Drive) ----------------
 export async function loadDocLinks(): Promise<SsemjDocLink[]> {
-  const snap = await withTimeout(getDocs(collection(db, LINKS)));
+  const snap = { docs: await withTimeout(cachedCollection(LINKS)) };
   return snap.docs.map(d => ({ id: d.id, ...(d.data() as any) } as SsemjDocLink))
     .sort((a, b) => a.subject.localeCompare(b.subject) || String(a.form || '').localeCompare(String(b.form || '')) || a.type.localeCompare(b.type));
 }
@@ -65,9 +67,10 @@ export async function saveDocLink(link: Omit<SsemjDocLink, 'id'> & { id?: string
   const id = link.id || 'doc_' + Math.random().toString(36).slice(2, 11);
   const payload = { ...link, id, year: link.year || getActiveYear(), addedAt: link.addedAt || new Date().toISOString() };
   await withTimeout(setDoc(doc(db, LINKS, id), payload));
+  await bumpVersion(LINKS);
   return payload as SsemjDocLink;
 }
-export const deleteDocLink = (id: string) => withTimeout(deleteDoc(doc(db, LINKS, id)));
+export const deleteDocLink = (id: string) => withTimeout(deleteDoc(doc(db, LINKS, id))).then(() => bumpVersion(LINKS));
 
 // ---------------- Import ----------------
 export interface WorkbookImport { bank: BankImport[]; rpt: { subject: string; form: string; rows: RptRow[] }[] }

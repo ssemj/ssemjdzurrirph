@@ -1,5 +1,5 @@
 // ============================================================
-// AUTO-JANA RPH BERJADUAL (PERCUMA) — dijalankan oleh GitHub Actions setiap 30 minit
+// AUTO-JANA RPH BERJADUAL (PERCUMA) — dijalankan oleh GitHub Actions (setiap jam, 6 pagi–10 malam MYT)
 // Enjin ikut tetapan guru: DATABASE SSEMJ (RPT + Bank RPH, tanpa AI — lalai) atau GEMINI (harian / mingguan)
 // Tidak perlu aplikasi dibuka. Guna Firebase (SDK klien, Firestore Rules terbuka) + Gemini.
 // Logik sama dengan aplikasi: src/services/autoRphCore.ts & autoRphGenerate.ts
@@ -8,7 +8,7 @@
 // ============================================================
 import { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import { db } from '../src/firebaseConfig';
-import { autoErphId, findExisting, mytDateStr, mytToMs, occurrencesBetween } from '../src/services/autoRphCore';
+import { autoErphId, docKey, findExisting, mytDateStr, mytToMs, occurrencesBetween } from '../src/services/autoRphCore';
 import { engineOf, generateForOccurrence } from '../src/services/autoRphGenerate';
 import { autoWindowEnd } from '../src/services/autoRphRunner';
 import { pickDocsForYear } from '../src/services/yearService';
@@ -23,16 +23,37 @@ async function main() {
   if (key) setGeminiKey(key);
   else console.log('GEMINI_API_KEY tiada — hanya guru mod Database SSEMJ akan dijana.');
 
-  const [yearSnap, calSnap, rptSnap, bankSnap, dskpSnap, ttSnap, excSnap, sizeSnap] = await Promise.all([
+  // JIMAT KUOTA: baca jadual dahulu; RPT / Bank RPH hanya bagi subjek+tingkatan yang diajar (bukan semua ~190 dokumen)
+  const [yearSnap, calSnap, ttSnap] = await Promise.all([
     getDoc(doc(db, 'settings', 'activeYear')),
     getDoc(doc(db, 'settings', 'academicCalendar')),
-    getDocs(collection(db, 'rpt')),
-    getDocs(collection(db, 'rph_bank')),
-    getDocs(collection(db, 'dskp')),
     getDocs(query(collection(db, 'timetables'), where('autoPilot.enabled', '==', true))),
-    getDocs(collection(db, 'pdpc_exceptions')),
+  ]);
+  if (ttSnap.empty) { console.log('Tiada guru mengaktifkan auto-jana — berhenti.'); return; }
+  const yearNow = yearSnap.exists() ? String((yearSnap.data() as ActiveYearSetting).year || '') : '';
+  const pairs = new Map<string, { subject: string; form: string }>();
+  ttSnap.docs.forEach(t => ((t.data() as TeacherTimetable).slots || []).forEach(sl => {
+    if (sl.subject && sl.className) pairs.set(docKey(sl.subject, sl.className), { subject: sl.subject, form: sl.className });
+  }));
+  const byIds = async (col: string) => {
+    const ids = Array.from(pairs.keys()).flatMap(k => [yearNow ? `${yearNow}__${k}` : '', k]).filter(Boolean);
+    const snaps = await Promise.all(ids.map(id => getDoc(doc(db, col, id))));
+    const found = snaps.filter(x => x.exists());
+    const covered = new Set(found.map(x => x.id.replace(/^\d{4}__/, '')));
+    // Ada subjek yang namanya berbeza (cth ENGLISH / BAHASA INGGERIS) → baca koleksi penuh sebagai sandaran
+    if (Array.from(pairs.keys()).some(k => !covered.has(k))) return (await getDocs(collection(db, col))).docs;
+    return found;
+  };
+  const [rptList, bankList] = await Promise.all([byIds('rpt'), byIds('rph_bank')]);
+  const needDskp = Array.from(pairs.keys()).some(k => !rptList.some(d => d.id.replace(/^\d{4}__/, '') === k));
+  const teacherIds = ttSnap.docs.map(t => String((t.data() as TeacherTimetable).teacherId || t.id));
+  const excChunks: string[][] = []; for (let i = 0; i < teacherIds.length; i += 30) excChunks.push(teacherIds.slice(i, i + 30));
+  const [dskpSnap, excDocs, sizeSnap] = await Promise.all([
+    needDskp ? getDocs(collection(db, 'dskp')) : Promise.resolve({ docs: [] as any[] }),
+    Promise.all(excChunks.map(ch => getDocs(query(collection(db, 'pdpc_exceptions'), where('teacherId', 'in', ch))))).then(r => r.flatMap(x => x.docs)),
     getDocs(collection(db, 'class_sizes')),
   ]);
+  const rptSnap = { docs: rptList }, bankSnap = { docs: bankList }, excSnap = { docs: excDocs };
   const classSizes: Record<string, { count: number }> = {};
   sizeSnap.docs.forEach(d => { classSizes[d.id] = d.data() as any; });
   const calendar = calSnap.exists() ? (calSnap.data() as AcademicCalendar) : null;
@@ -77,7 +98,7 @@ async function main() {
           settings, rptDocs, bankDocs, year: year || undefined, dskpDocs, erphs: known, generatedBy: 'CLOUD', exceptions, classSizes,
         });
         if (res.status !== 'CREATED' || !res.erph) { skipped++; console.log(`• Langkau ${id}: ${res.message}`); continue; }
-        await setDoc(doc(db, 'erph_records', id), { ...res.erph, createdAt: serverTimestamp(), source: 'GitHub_Auto_RPH' });
+        await setDoc(doc(db, 'erph_records', id), { ...res.erph, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), source: 'GitHub_Auto_RPH' });
         known.push(res.erph);
         created++;
         if (settings.engine === 'GEMINI') geminiCreated++;

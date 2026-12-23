@@ -3,6 +3,7 @@
 // Koleksi: "dskp"  — satu dokumen bagi setiap Subjek + Tingkatan
 // ============================================================
 import { collection, doc, getDoc, getDocs, setDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
+import { cachedCollection, bumpVersion } from './fsCache';
 import { db } from "../firebaseConfig";
 import { DskpDocument, DskpOptions, DskpRow, MasterData } from "../types";
 
@@ -65,11 +66,12 @@ export async function saveDskp(input: Omit<DskpDocument, "id" | "updatedAt">): P
     serverUpdatedAt: serverTimestamp(),
   };
   await withTimeout(setDoc(doc(db, COLLECTION, id), payload, { merge: true }));   // merge: kekalkan senarai pilihan (options)
+  await bumpVersion(COLLECTION);
   return { ...payload, id } as DskpDocument;
 }
 
 export async function loadAllDskp(): Promise<DskpDocument[]> {
-  const snap = await withTimeout(getDocs(collection(db, COLLECTION)), 15000);
+  const snap = { docs: await withTimeout(cachedCollection(COLLECTION), 15000) };
   return snap.docs.map(d => {
     const data = d.data() as any;
     return {
@@ -87,6 +89,7 @@ export async function loadAllDskp(): Promise<DskpDocument[]> {
 
 export async function deleteDskp(id: string) {
   await withTimeout(deleteDoc(doc(db, COLLECTION, id)));
+  await bumpVersion(COLLECTION);
 }
 
 /**
@@ -145,6 +148,7 @@ export async function saveDskpOptions(subject: string, form: string, options: Ds
   };
   if (!existing.exists()) { payload.rows = []; payload.rowCount = 0; payload.sourceFile = ""; }
   await withTimeout(setDoc(ref, payload, { merge: true }));
+  await bumpVersion(COLLECTION);
 }
 
 /** Gabung pilihan bebas dengan item daripada hierarki (supaya pilihan lama tidak hilang). */
@@ -162,10 +166,12 @@ export function getFormOptions(master: MasterData, docs: DskpDocument[], subject
   // Indeks SK → SP → Teras merentas semua tajuk/bidang
   const skIndex: Record<string, Record<string, string>> = {};
   const skTitle: Record<string, string> = {};   // SK → Tajuk (untuk label kumpulan 1.0, 2.0...)
-  Object.entries(branch).forEach(([title, t]: [string, any]) => Object.values(t || {}).forEach((f: any) =>
+  const skField: Record<string, string> = {};   // SK → Bidang / Skill (isi automatik)
+  Object.entries(branch).forEach(([title, t]: [string, any]) => Object.entries(t || {}).forEach(([field, f]: [string, any]) =>
     Object.entries(f || {}).forEach(([sk, sps]: [string, any]) => {
       skIndex[sk] ??= {};
       skTitle[sk] ??= title;
+      if (field && field !== 'Umum') skField[sk] ??= field;
       Object.entries(sps || {}).forEach(([sp, core]) => { skIndex[sk][sp] = String(core || ''); });
     })));
   return {
@@ -174,6 +180,7 @@ export function getFormOptions(master: MasterData, docs: DskpDocument[], subject
     tajuk: uniq([...(opt.tajuk || []), ...hierTitles]),
     skIndex,
     skTitle,
+    skField,
     sks: Object.keys(skIndex).sort(natural),
   };
 }

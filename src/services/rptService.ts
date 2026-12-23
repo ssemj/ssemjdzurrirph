@@ -4,6 +4,7 @@
 // ============================================================
 import { collection, deleteDoc, doc, getDocs, setDoc } from 'firebase/firestore';
 import { Type } from '@google/genai';
+import { cachedCollection, bumpVersion } from './fsCache';
 import { db } from '../firebaseConfig';
 import { RptDocument, RptRow } from '../types';
 import { fileToBase64, generateWithFallback, parseJson } from './geminiService';
@@ -33,7 +34,7 @@ export const cleanRptRows = (rows: RptRow[]): RptRow[] => {
 };
 
 export async function loadAllRpt(): Promise<RptDocument[]> {
-  const snap = await withTimeout(getDocs(collection(db, COLLECTION)));
+  const snap = { docs: await withTimeout(cachedCollection(COLLECTION)) };
   return snap.docs.map(d => {
     const x = d.data() as any;
     return { id: d.id, subject: x.subject, form: x.form, year: x.year, rows: Array.isArray(x.rows) ? x.rows : [], sourceFile: x.sourceFile, updatedAt: x.updatedAt, updatedBy: x.updatedBy };
@@ -52,10 +53,11 @@ export async function saveRpt(input: Omit<RptDocument, 'id' | 'updatedAt'>, targ
     updatedAt: new Date().toISOString(),
   };
   await withTimeout(setDoc(doc(db, COLLECTION, id), payload));
+  await bumpVersion(COLLECTION);
   return { id, ...payload };
 }
 
-export const deleteRpt = (id: string) => withTimeout(deleteDoc(doc(db, COLLECTION, id)));
+export const deleteRpt = (id: string) => withTimeout(deleteDoc(doc(db, COLLECTION, id))).then(() => bumpVersion(COLLECTION));
 
 // ---------------- Ekstrak ----------------
 const RPT_SCHEMA = {

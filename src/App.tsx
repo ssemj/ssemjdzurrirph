@@ -13,6 +13,7 @@ import { BundleReviewDoc, loadBundleReviews, loadSignatures, overlayBundles, ove
 import { runAutoRph } from './services/autoRphRunner';
 import { dayNameOf as dayNameOfDate, autoErphId as autoErphIdOf } from './services/autoRphCore';
 import { getGeminiKey } from './services/geminiService';
+import { incrementalDocs } from './services/fsCache';
 import { isFirebaseOnly, gasFetch, ensureActiveYear, loadCloudFromFirebase, saveMasterDataFs, updateTeacherProfileFs } from './services/cloudService';
 import { loadFirebaseTeachers, saveFirebaseTeacher, deleteFirebaseTeacher, markTeacherMoved, isMoved, toRegistryRow, NewTeacher, loadRegistryScriptUrl, pushTeacherToSheet } from './services/teacherService';
 import { loadExceptions, saveException, deleteException, generateExceptionReflection } from './services/pdpcService';
@@ -429,8 +430,10 @@ const App: React.FC = () => {
             orderBy("createdAt", "desc"),
             limit(fbOnly ? 3000 : 500)
           );
-          const snapshot = await getDocs(q);
-          const fbData = snapshot.docs.map(doc => ({ ...doc.data() } as ERPHData));
+          // Berperingkat: muat penuh sekali, seterusnya hanya RPH yang berubah (indeks: teacherId + updatedAt)
+          const docsLoaded = await incrementalDocs(`erph_${user.id}`, q,
+            ({ ts }) => query(collection(db, "erph_records"), where("teacherId", "==", user.id), where("updatedAt", ">", ts)));
+          const fbData = docsLoaded.map(doc => ({ ...doc.data() } as ERPHData));
           
           if (fbData.length > 0) {
             // Tapis yang status DELETED (supaya selari dengan logik GAS cikgu)
@@ -639,9 +642,12 @@ const App: React.FC = () => {
     try { localStorage.removeItem('groq_api_key'); } catch { /* abaikan */ }
   }, []);
 
+  // Segerak SEKALI bagi setiap log masuk (bukan setiap kali fungsi dicipta semula — jimat kuota bacaan Firestore)
+  const syncRef = useRef(handleSyncCloud);
+  syncRef.current = handleSyncCloud;
   useEffect(() => {
-    handleSyncCloud();
-  }, [user, handleSyncCloud]);
+    syncRef.current();
+  }, [user?.id]);
 
   // Logo & nama sekolah (dipaparkan juga di halaman log masuk)
   useEffect(() => { loadBranding(); }, []);
@@ -739,7 +745,7 @@ const App: React.FC = () => {
       updated.push(data);
       return updated;
     });
-    try { await setDoc(doc(db, "erph_records", data.id), { ...data, createdAt: serverTimestamp(), source: "Auto_RPH_AI" }); }
+    try { await setDoc(doc(db, "erph_records", data.id), { ...data, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), source: "Auto_RPH_AI" }); }
     catch (e) { console.error("FB auto-RPH gagal:", e); }
     const { reviewSignature, ...payloadData } = data;
     gasFetch(GAS_WEB_APP_URL, {
@@ -840,7 +846,7 @@ const App: React.FC = () => {
         const { observationSignature: _obsSig, ...fbData } = data;
         fbBackground(setDoc(doc(db, "erph_records", data.id), {
           ...fbData,
-          createdAt: serverTimestamp(),
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
           source: "Firebase_Web"
         }));
       } catch (fbErr) { console.error("FB Save Gagal:", fbErr); }
@@ -870,7 +876,7 @@ const App: React.FC = () => {
     setSyncStatus('SYNCING');
     try {
       for (const data of list) {
-        fbBackground(setDoc(doc(db, "erph_records", data.id), { ...data, createdAt: serverTimestamp(), source: "Salin_Minggu_Lepas" }));
+        fbBackground(setDoc(doc(db, "erph_records", data.id), { ...data, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), source: "Salin_Minggu_Lepas" }));
         const { reviewSignature, ...payloadData } = data;
         await gasFetch(GAS_WEB_APP_URL, {
           method: 'POST', mode: 'no-cors',
@@ -895,7 +901,7 @@ const App: React.FC = () => {
     const id = autoErphIdOf(user.id, data.date, data.startTime, data.classTitle || '', data.subject);
     const tomb = { ...data, id, teacherId: user.id, teacherName: user.name, status: 'DELETED' } as any as ERPHData;
     setDeletedErphs(prev => [...prev.filter(e => e.id !== id), tomb]);
-    try { await setDoc(doc(db, "erph_records", id), { ...tomb, deletedAt: serverTimestamp(), createdAt: serverTimestamp(), source: "Padam_Slot" }); }
+    try { await setDoc(doc(db, "erph_records", id), { ...tomb, deletedAt: serverTimestamp(), createdAt: serverTimestamp(), updatedAt: serverTimestamp(), source: "Padam_Slot" }); }
     catch (e) { console.error("Padam slot gagal:", e); }
     showNotification('Slot dipadam untuk tarikh ini', 'info');
   };
@@ -917,7 +923,7 @@ const App: React.FC = () => {
           ...erphToDelete, 
           status: 'DELETED', 
           deletedAt: serverTimestamp(),
-          createdAt: serverTimestamp()
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp()
         }));
       } catch (fbErr) { console.error("FB Delete Gagal:", fbErr); }
 
@@ -1016,7 +1022,7 @@ const App: React.FC = () => {
       // Status RPH → Dihantar (Firebase)
       const batchIds = weekRPHs.map(r => r.id);
       setAllErphs(prev => prev.map(e => batchIds.includes(e.id) ? { ...e, status: ERPHStatus.SELESAI } : e));
-      weekRPHs.forEach(e => fbBackground(setDoc(doc(db, "erph_records", String(e.id).replace(/\//g, '_')), { status: ERPHStatus.SELESAI, submittedAt: now, bundleId: id_minggu }, { merge: true })));
+      weekRPHs.forEach(e => fbBackground(setDoc(doc(db, "erph_records", String(e.id).replace(/\//g, '_')), { status: ERPHStatus.SELESAI, submittedAt: now, bundleId: id_minggu, updatedAt: serverTimestamp() }, { merge: true })));
       showNotification(`✅ Minggu ${week} telah berjaya dihantar!`, 'success');
       setView('DASHBOARD');
       setPreviewErphs([]);
@@ -1038,7 +1044,7 @@ const App: React.FC = () => {
   const notifyQuiet = (message: string, recipientId: string) => {
     if (!user) return;
     const n: AppNotification = { id: `NOTIF_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, senderId: user.id, senderName: user.name, message, timestamp: new Date().toISOString(), type: 'SYSTEM', read: false, recipientId };
-    fbBackground(addDoc(collection(db, "app_notifications"), { ...n, createdAt: serverTimestamp() }));
+    fbBackground(addDoc(collection(db, "app_notifications"), { ...n, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
     // Notifikasi kecil ke Google Sheet (tanpa PDF) supaya guru nampak di loceng
     gasFetch(GAS_WEB_APP_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...n, logType: "NOTIFICATION" }) }).catch(() => {});
   };
@@ -1360,7 +1366,7 @@ const App: React.FC = () => {
     // Firestore: maks 500 operasi setiap batch
     for (let i = 0; i < copies.length; i += 400) {
       const batch = writeBatch(db);
-      copies.slice(i, i + 400).forEach(c => batch.set(doc(db, "erph_records", c.id), { ...c, createdAt: serverTimestamp(), source: "Kongsi_RPH" }));
+      copies.slice(i, i + 400).forEach(c => batch.set(doc(db, "erph_records", c.id), { ...c, createdAt: serverTimestamp(), updatedAt: serverTimestamp(), source: "Kongsi_RPH" }));
       await batch.commit();
     }
     // Salinan ke Google Sheet di latar belakang (tidak menyekat)
@@ -1434,7 +1440,7 @@ const App: React.FC = () => {
       try {
         fbBackground(addDoc(collection(db, "app_notifications"), {
           ...newNotif,
-          createdAt: serverTimestamp()
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp()
         }));
       } catch (fbErr) { console.error("FB Notif Error:", fbErr); }
 
@@ -1474,7 +1480,7 @@ const App: React.FC = () => {
       try {
         fbBackground(addDoc(collection(db, "app_notifications"), {
           ...newNotif,
-          createdAt: serverTimestamp()
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp()
         }));
       } catch (e) { console.error("FB Announcement Error", e); }
 
@@ -1505,7 +1511,7 @@ const App: React.FC = () => {
     try {
       // Simpan Resource ke Firebase
       try {
-        fbBackground(addDoc(collection(db, "resources"), { ...newResource, createdAt: serverTimestamp() }));
+        fbBackground(addDoc(collection(db, "resources"), { ...newResource, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
       } catch (e) { console.error("FB Resource Error", e); }
 
       // Background sync GAS - HANYA kemaskini Resources

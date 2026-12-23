@@ -6,8 +6,9 @@
 // PDF rasmi TIDAK lagi dijana/dimuat naik semasa semakan — ia dijana semula bila dibuka
 // (ERPHPreview / rphPdf) daripada data RPH + ulasan + tandatangan.
 // ============================================================
-import { collection, doc, getDoc, getDocs, query, where, writeBatch, setDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where, writeBatch, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
+import { incrementalDocs } from './fsCache';
 import { ERPHData, ERPHStatus, WeeklyBundle } from '../types';
 
 export interface BundleReviewDoc {
@@ -78,7 +79,7 @@ export async function reviewBundlesFs(
       batch.set(doc(db, 'erph_records', safeId(id)), {
         status: r.status === 'DISEMAK' ? ERPHStatus.REVIEWED : r.status,
         reviewComment: r.comment, reviewedBy: r.reviewedBy, reviewerDesignation: r.reviewerDesignation || '',
-        reviewedAt, reviewSignatureId: signatureId, reviewBundleId: bundle.id_minggu,
+        reviewedAt, reviewSignatureId: signatureId, reviewBundleId: bundle.id_minggu, updatedAt: serverTimestamp(),
       }, { merge: true });
       ops++;
     }
@@ -97,17 +98,22 @@ export async function loadBundleReviews(opts: { teacherId?: string; days?: numbe
   const q = opts.teacherId
     ? query(col, where('teacherId', '==', opts.teacherId))
     : query(col, where('fsUpdatedAt', '>=', new Date(Date.now() - (opts.days || 200) * 86400000).toISOString()));
-  const snap = await withTimeout(getDocs(q));
-  return snap.docs.map(d => d.data() as BundleReviewDoc);
+  // Berperingkat: hanya hantaran yang berubah sejak log masuk terakhir dibaca dari pelayan
+  const docs = await withTimeout(incrementalDocs(opts.teacherId ? `bundles_${opts.teacherId}` : 'bundles_admin', q,
+    ({ iso }) => opts.teacherId ? query(col, where('teacherId', '==', opts.teacherId), where('fsUpdatedAt', '>', iso)) : query(col, where('fsUpdatedAt', '>', iso))));
+  return docs.map(d => d.data() as BundleReviewDoc);
 }
 
-const sigCache: Record<string, string> = {};
+// Tandatangan tidak berubah (ID = cincangan imej) → simpan kekal dalam peranti
+const sigCache: Record<string, string> = (() => { try { return JSON.parse(localStorage.getItem('ssemj_sig_cache_v1') || '{}'); } catch { return {}; } })();
+const saveSigCache = () => { try { localStorage.setItem('ssemj_sig_cache_v1', JSON.stringify(Object.fromEntries(Object.entries(sigCache).filter(([, v]) => v)))); } catch { /* penuh — abaikan */ } };
 export async function loadSignatures(ids: string[]): Promise<Record<string, string>> {
   const need = Array.from(new Set(ids.filter(id => id && !(id in sigCache))));
   await Promise.all(need.map(async id => {
     try { const s = await withTimeout(getDoc(doc(db, 'signatures', id))); sigCache[id] = s.exists() ? String((s.data() as any).dataUrl || '') : ''; }
     catch { /* abaikan */ }
   }));
+  if (need.length) saveSigCache();
   return { ...sigCache };
 }
 
@@ -120,7 +126,7 @@ export async function cancelBundleFs(bundle: WeeklyBundle, rphIds: string[], tea
     week: bundle.week || '', rphIds: JSON.stringify(rphIds), timestamp: bundle.timestamp || '',
     status_proses: 'DIBATALKAN', cancelledAt: now, fsUpdatedAt: now,
   }, { merge: true });
-  rphIds.slice(0, 450).forEach(id => batch.set(doc(db, 'erph_records', safeId(id)), { status: ERPHStatus.DRAFT, cancelledBundleId: bundle.id_minggu }, { merge: true }));
+  rphIds.slice(0, 450).forEach(id => batch.set(doc(db, 'erph_records', safeId(id)), { status: ERPHStatus.DRAFT, cancelledBundleId: bundle.id_minggu, updatedAt: serverTimestamp() }, { merge: true }));
   await withTimeout(batch.commit());
   return now;
 }

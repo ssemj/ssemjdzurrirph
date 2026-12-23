@@ -4,7 +4,7 @@
 // bila RPH dimuat semula dari Google Sheet, disunting guru atau dihantar mingguan.
 // Tandatangan disimpan sekali sahaja dalam koleksi `signatures` (sama seperti semakan mingguan).
 // ============================================================
-import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, setDoc, where, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
 import type { ERPHData } from '../types';
 
@@ -55,6 +55,7 @@ export async function saveObservation(erph: ERPHData, input: { comment: string; 
   await withTimeout(setDoc(doc(db, 'erph_records', safeId(erph.id)), {
     isObservation: true, observationComment: rec.comment, observedBy: rec.observedBy,
     observerDesignation: rec.observerDesignation, observedAt: rec.observedAt, observationSignatureId: signatureId,
+    updatedAt: serverTimestamp(),
   }, { merge: true })).catch(() => { /* rekod RPH mungkin belum wujud di Firebase — rekod pencerapan tetap disimpan */ });
   return rec;
 }
@@ -64,6 +65,7 @@ export async function deleteObservation(erphId: string) {
   await withTimeout(setDoc(doc(db, 'erph_records', safeId(erphId)), {
     isObservation: deleteField(), observationComment: deleteField(), observedBy: deleteField(),
     observerDesignation: deleteField(), observedAt: deleteField(), observationSignatureId: deleteField(), observationSignature: deleteField(),
+    updatedAt: serverTimestamp(),
   }, { merge: true })).catch(() => {});
 }
 

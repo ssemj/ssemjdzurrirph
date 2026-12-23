@@ -3,6 +3,7 @@
 // Digabung dengan senarai guru dari Google Sheet semasa log masuk.
 // ============================================================
 import { collection, deleteDoc, doc, getDoc, getDocs, setDoc } from 'firebase/firestore';
+import { cachedCollection, bumpVersion } from './fsCache';
 import { db } from '../firebaseConfig';
 
 export interface NewTeacher {
@@ -29,7 +30,7 @@ const withTimeout = <T,>(p: Promise<T>, ms = 15000): Promise<T> =>
 const safeId = (s: string) => String(s || '').trim().replace(/\//g, '_');
 
 export async function loadFirebaseTeachers(): Promise<NewTeacher[]> {
-  const snap = await withTimeout(getDocs(collection(db, 'teachers')));
+  const snap = { docs: await withTimeout(cachedCollection('teachers')) };
   return snap.docs.map(d => d.data() as NewTeacher).filter(t => t.login && t.name);
 }
 
@@ -44,6 +45,7 @@ export async function saveFirebaseTeacher(t: NewTeacher): Promise<NewTeacher> {
   };
   if (!clean.login || !clean.name) throw new Error('Nama dan Login ID wajib diisi.');
   await withTimeout(setDoc(doc(db, 'teachers', safeId(clean.login)), clean));
+  await bumpVersion('teachers');
   return clean;
 }
 
@@ -54,10 +56,11 @@ export async function markTeacherMoved(t: NewTeacher, by = ''): Promise<NewTeach
   const rec: NewTeacher = { ...t, login: t.login.trim(), status: 'BERPINDAH', movedAt: new Date().toISOString(), movedBy: by };
   Object.keys(rec).forEach(k => (rec as any)[k] === undefined && delete (rec as any)[k]);
   await withTimeout(setDoc(doc(db, 'teachers', safeId(rec.login)), rec, { merge: true }));
+  await bumpVersion('teachers');
   return rec;
 }
 
-export const deleteFirebaseTeacher = (login: string) => withTimeout(deleteDoc(doc(db, 'teachers', safeId(login))));
+export const deleteFirebaseTeacher = (login: string) => withTimeout(deleteDoc(doc(db, 'teachers', safeId(login)))).then(() => bumpVersion('teachers'));
 
 /** Bentuk rekod seperti baris registry Google Sheet supaya App memprosesnya sama. */
 export const toRegistryRow = (t: NewTeacher) => ({

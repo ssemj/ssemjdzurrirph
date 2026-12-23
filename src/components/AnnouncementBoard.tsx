@@ -34,7 +34,7 @@ const AnnouncementBoard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [showAll, setShowAll] = useState(false);
   const load = async () => { setLoading(true); try { setList(await loadAnnouncements(30)); } catch (e) { console.warn('Pesanan:', e); } finally { setLoading(false); } };
-  useEffect(() => { load(); const t = setInterval(load, 5 * 60 * 1000); return () => clearInterval(t); }, []);
+  useEffect(() => { load(); const t = setInterval(load, 30 * 60 * 1000); return () => clearInterval(t); }, []);
 
   const auto = autoReminder(PRINCIPAL);
   const sorted = [...list].sort((a, b) => Number(!!b.important) - Number(!!a.important) || b.createdAt.localeCompare(a.createdAt));

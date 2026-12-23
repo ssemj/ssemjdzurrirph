@@ -190,6 +190,26 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
   const withCurrent = (list: string[], cur?: string) => (cur && !list.includes(cur) ? [cur, ...list] : list);
   const availableThemes = withCurrent(formOpts.tema, curTema);
 
+  // ---- AUTO: Tema / Bidang-Skill / Tajuk diisi sendiri dari SK pertama yang dipilih (hanya jika masih kosong) ----
+  useEffect(() => {
+    const sk = selectedSKs.find(k => formOpts.skIndex[k]);
+    if (!sk) return;
+    const bidang = formOpts.skField?.[sk] || '';
+    const tajuk = formOpts.skTitle?.[sk] || '';
+    const temaList = formOpts.tema || [];
+    const norm = (x: string) => x.toLowerCase().replace(/^\d+[.)]?\s*/, '').trim();
+    const tema = temaList.find(t => norm(t) === norm(tajuk)) || temaList.find(t => tajuk && (norm(tajuk).includes(norm(t)) || norm(t).includes(norm(tajuk)))) || '';
+    setFormData(prev => {
+      const cur = splitField(prev.field);
+      const nextTema = cur.tema || tema;
+      const nextBidang = cur.bidang || bidang;
+      const field = joinField(nextTema, nextBidang);
+      const title = prev.title || tajuk;
+      return field === (prev.field || '') && title === (prev.title || '') ? prev : { ...prev, field, title };
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSKs, formOpts]);
+
   // ---- PENGURUSAN: SK = senarai aktiviti tetap, SP = huraian dijana AI ----
   const isPengurusan = isManagementSubject(formData.subject);
   const teacherSubjects = useMemo(() => {

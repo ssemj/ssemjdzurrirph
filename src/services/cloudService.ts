@@ -7,8 +7,9 @@
 //   • RPH → erph_records • Hantaran/semakan → weekly_bundles • Notifikasi → app_notifications
 // Sheet lama dibiarkan sebagai arkib 2026 (tidak dipadam, tidak diubah).
 // ============================================================
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, setDoc, where, writeBatch, getDocFromCache } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
+import { bumpVersion, incrementalDocs, versionState } from './fsCache';
 import type { AppNotification, ERPHData, MasterData } from '../types';
 import { getActiveYear, loadActiveYear } from './yearService';
 import { loadFirebaseTeachers, toRegistryRow, type NewTeacher } from './teacherService';
@@ -41,18 +42,25 @@ export async function saveMasterDataFs(m: MasterData, by = ''): Promise<void> {
   for (let i = 1; i < parts; i++) batch.set(doc(db, 'settings', `masterData_part${i}`), { chunk: json.slice(i * PART, (i + 1) * PART) });
   batch.set(doc(db, 'settings', 'masterData'), { chunk: json.slice(0, PART), parts, updatedAt: new Date().toISOString(), updatedBy: by });
   await withTimeout(batch.commit());
+  await bumpVersion('masterData');
 }
 
 export async function loadMasterDataFs(): Promise<MasterData | null> {
-  const head = await withTimeout(getDoc(doc(db, 'settings', 'masterData')));
+  const ver = await versionState('masterData');
+  // Versi sama → baca dari cache peranti (0 bacaan pelayan); jika cache tiada → pelayan
+  const read = async (id: string) => {
+    if (ver.fresh) { try { const c = await getDocFromCache(doc(db, 'settings', id)); if (c.exists()) return c; } catch { /* tiada dalam cache */ } }
+    return withTimeout(getDoc(doc(db, 'settings', id)));
+  };
+  const head = await read('masterData');
   if (!head.exists()) return null;
   const h = head.data() as { chunk: string; parts?: number };
   let json = h.chunk || '';
   for (let i = 1; i < (h.parts || 1); i++) {
-    const p = await withTimeout(getDoc(doc(db, 'settings', `masterData_part${i}`)));
+    const p = await read(`masterData_part${i}`);
     json += p.exists() ? (p.data() as any).chunk || '' : '';
   }
-  try { return JSON.parse(json) as MasterData; } catch { return null; }
+  try { const m = JSON.parse(json) as MasterData; ver.mark(); return m; } catch { return null; }
 }
 
 // ---------------- Pindahan sekali (semasa Admin mengaktifkan 2027) ----------------
@@ -81,6 +89,7 @@ export async function migrateSheetToFirebase(
     add.slice(i, i + 400).forEach(t => batch.set(doc(db, 'teachers', t.login.replace(/\//g, '_')), t));
     await withTimeout(batch.commit());
   }
+  if (add.length) await bumpVersion('teachers');
   // Hierarki DSKP (Tema / Bidang / Tajuk / SK / SP untuk dropdown) dibawa bersama — dipecah jika besar
   const masterSaved = !!(master?.subjects?.length);
   if (masterSaved) await saveMasterDataFs({ ...master, hierarchyRestoredAt: new Date().toISOString() } as MasterData, by);
@@ -122,12 +131,14 @@ export async function loadCloudFromFirebase(opts: { isAdmin: boolean; userId?: s
   const [master, teachers, notifs, erphs] = await Promise.all([
     loadMasterDataFs().catch(() => null).then(m => withHierarchy(m, opts.legacyGasUrl, opts.userId)),
     loadTeachers2027(),
-    getDocs(query(collection(db, 'app_notifications'), orderBy('createdAt', 'desc'), limit(300)))
-      .then(s => s.docs.map(d => { const x = d.data() as any; delete x.createdAt; return x as AppNotification; }))
+    incrementalDocs('notifs', query(collection(db, 'app_notifications'), orderBy('createdAt', 'desc'), limit(80)),
+      ({ ts }) => query(collection(db, 'app_notifications'), where('createdAt', '>', ts)))
+      .then(docs => docs.map(d => { const x = { ...d.data() } as any; delete x.createdAt; delete x.updatedAt; return x as AppNotification; }))
       .catch(() => [] as AppNotification[]),
     opts.isAdmin
-      ? getDocs(query(collection(db, 'erph_records'), where('date', '>=', `${year}-01-01`), limit(20000)))
-          .then(s => s.docs.map(d => d.data() as ERPHData)).catch(() => [] as ERPHData[])
+      ? incrementalDocs(`erph_admin_${year}`, query(collection(db, 'erph_records'), where('date', '>=', `${year}-01-01`), limit(20000)),
+          ({ ts }) => query(collection(db, 'erph_records'), where('updatedAt', '>', ts)))
+          .then(docs => docs.map(d => d.data() as ERPHData)).catch(() => [] as ERPHData[])
       : Promise.resolve([] as ERPHData[]),
   ]);
   return {
@@ -153,4 +164,5 @@ export async function updateTeacherProfileFs(login: string, p: { name?: string; 
   if (p.phone !== undefined) patch.phone = p.phone;
   if (p.grade) patch.grade = p.grade.trim().toUpperCase();
   await withTimeout(setDoc(ref, { login: String(login).trim(), ...patch }, { merge: true }));
+  await bumpVersion('teachers');
 }

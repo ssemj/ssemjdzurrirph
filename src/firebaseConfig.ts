@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { initializeFirestore } from "firebase/firestore";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from "firebase/firestore";
 
 // Kod rahsia Cikgu (Dah masukkan yang betul)
 const firebaseConfig = {
@@ -17,4 +17,9 @@ const app = initializeApp(firebaseConfig);
 
 // 2. Export database Firestore (Ini yang App.tsx cari!)
 // ignoreUndefinedProperties: medan `undefined` diabaikan (elak ralat "Unsupported field value: undefined")
-export const db = initializeFirestore(app, { ignoreUndefinedProperties: true });
+// Cache dalam peranti (IndexedDB) — data yang sama tidak dibaca semula dari pelayan (jimat kuota bacaan).
+// Tiada IndexedDB (cth skrip GitHub Actions / Node) → tanpa cache.
+export const PERSISTENT_CACHE = typeof indexedDB !== 'undefined' && typeof window !== 'undefined';
+export const db = initializeFirestore(app, PERSISTENT_CACHE
+  ? { ignoreUndefinedProperties: true, localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) }
+  : { ignoreUndefinedProperties: true });
