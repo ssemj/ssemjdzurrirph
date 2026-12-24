@@ -12,7 +12,8 @@ import { ObservationDoc, loadObservations, saveObservation, deleteObservation, o
 import { BundleReviewDoc, loadBundleReviews, loadSignatures, overlayBundles, overlayErphs, parseRphIds, reviewBundlesFs, saveSubmissionFs, cancelBundleFs, dedupeBundles, weekNumOf, isBundleReviewed } from './services/reviewService';
 import { runAutoRph } from './services/autoRphRunner';
 import { dayNameOf as dayNameOfDate, autoErphId as autoErphIdOf } from './services/autoRphCore';
-import { getGeminiKey } from './services/geminiService';
+import { getGeminiKey, applyAttendance } from './services/geminiService';
+import { findBankDoc as findBankDocOf, reflectionFor } from './services/dbEngine';
 import { incrementalDocs } from './services/fsCache';
 import { isFirebaseOnly, gasFetch, ensureActiveYear, loadCloudFromFirebase, saveMasterDataFs, updateTeacherProfileFs } from './services/cloudService';
 import { loadFirebaseTeachers, saveFirebaseTeacher, deleteFirebaseTeacher, markTeacherMoved, isMoved, toRegistryRow, NewTeacher, loadRegistryScriptUrl, pushTeacherToSheet } from './services/teacherService';
@@ -761,6 +762,30 @@ const App: React.FC = () => {
       method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ ...payloadData, logType: "RPH_RECORD" })
     }).catch(() => {});
+  };
+
+  // ---- Isi refleksi yang kosong (RPH lama) dari Database RPH2027 ----
+  const missingReflections = useMemo(() => !user ? [] : allErphs.filter(e => e.teacherId === user.id
+    && !String(e.reflection || '').trim() && !e.pdpcExceptionId && e.status !== ERPHStatus.REVIEWED
+    && String(e.status) !== 'DELETED' && !/pengurusan/i.test(e.subject || '')), [allErphs, user?.id]);
+  const [fillingRefl, setFillingRefl] = useState(false);
+  const handleFillReflections = async () => {
+    if (!missingReflections.length) { showNotification('Semua RPH anda sudah ada refleksi.', 'info'); return; }
+    if (!window.confirm(`Isi refleksi untuk ${missingReflections.length} RPH yang tiada refleksi (dari Database RPH2027)? RPH yang sudah disemak tidak diubah.`)) return;
+    setFillingRefl(true);
+    let n = 0;
+    try {
+      for (const e of missingReflections) {
+        const enrol = Number(e.enrolment) || classSizes[classSizeKey(e.className, e.classTitle)]?.count || undefined;
+        const r = reflectionFor(findBankDocOf(bankForYear, e.subject, e.className), e, enrol);
+        if (!r) continue;
+        const lang = (e.language as any) || 'BM';
+        await saveErphQuiet({ ...e, reflection: applyAttendance(r, lang, e.attendance, enrol), enrolment: enrol || e.enrolment });
+        n++;
+      }
+      showNotification(`✅ Refleksi diisi untuk ${n} RPH.`, 'success');
+    } catch (err: any) { showNotification('Gagal mengisi refleksi: ' + (err?.message || err), 'error'); }
+    finally { setFillingRefl(false); }
   };
 
   const allErphsRef = useRef<ERPHData[]>([]);
@@ -1759,6 +1784,9 @@ const App: React.FC = () => {
               onTrigger={(d) => runAuto('TRIGGER', d)}
               onGenerateWeek={(d) => runAuto('WEEK', d)}
               onStop={stopAuto}
+              missingReflections={missingReflections.length}
+              fillingReflections={fillingRefl}
+              onFillReflections={handleFillReflections}
               onOpenCenter={(t) => { setCenterTab(t); setView('AUTO_RPH'); }}
               onOpenErph={(erph) => { setEditingErph(erph); setEditorWeek(undefined); setView('FORM'); }}
             />

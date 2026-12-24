@@ -22,11 +22,14 @@ interface Props {
   onTrigger: (date: string) => void;
   onGenerateWeek: (date: string) => void;
   onStop: () => void;
+  missingReflections?: number;
+  fillingReflections?: boolean;
+  onFillReflections?: () => void;
   onOpenCenter: (tab: 'JADUAL' | 'RPT' | 'AUTO' | 'PDPC') => void;
   onOpenErph: (erph: ERPHData) => void;
 }
 
-const AutoRphTodayCard: React.FC<Props> = ({ teacherId, slots, erphs, calendar, autoPilot, hasGeminiKey, run, onTrigger, onGenerateWeek, onStop, onOpenCenter, onOpenErph }) => {
+const AutoRphTodayCard: React.FC<Props> = ({ teacherId, slots, erphs, calendar, autoPilot, hasGeminiKey, run, onTrigger, onGenerateWeek, onStop, missingReflections = 0, fillingReflections, onFillReflections, onOpenCenter, onOpenErph }) => {
   const today = mytDateStr(Date.now());
   const [date, setDate] = useState(today);
   const occs = useMemo(() => occurrencesOnDate(slots, calendar, date), [slots, calendar, date]);
@@ -71,6 +74,12 @@ const AutoRphTodayCard: React.FC<Props> = ({ teacherId, slots, erphs, calendar, 
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-indigo-200 bg-white text-indigo-700 text-xs font-bold hover:border-indigo-400 disabled:opacity-50">
             <CalendarRange size={15} /> Jana Seminggu (Isnin→Isnin)
           </button>
+          {onFillReflections && missingReflections > 0 && (
+            <button onClick={onFillReflections} disabled={fillingReflections} title="Isi refleksi untuk RPH yang disimpan tanpa refleksi (dari Database RPH2027)"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 disabled:opacity-50">
+              {fillingReflections ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />} Isi Refleksi Kosong ({missingReflections})
+            </button>
+          )}
           <button onClick={() => onOpenCenter('PDPC')} title="Isi bila berkursus, MC, CRK, cuti bencana, PdPR, peperiksaan ..."
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700">
             <CalendarX size={15} /> PdPC Tidak Dijalankan

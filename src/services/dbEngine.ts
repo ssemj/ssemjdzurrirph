@@ -249,3 +249,18 @@ export function parseBankTable(objects: Record<string, any>[], defaults: { subje
 /** Lajur templat Excel (Bank RPH & RPT). */
 export const BANK_COLUMNS = ['SUBJEK', 'TINGKATAN', 'MINGGU', 'TAJUK', 'BIDANG', 'SK', 'SP', 'OBJEKTIF', 'AKTIVITI', 'BBM', 'REFLEKSI', 'KOMPETENSI', 'PEMBENTUKAN KARAKTER', 'STRATEGI'];
 export const RPT_COLUMNS = ['SUBJEK', 'TINGKATAN', 'MINGGU', 'MINGGU AKHIR', 'TAJUK', 'BIDANG', 'SK', 'SP', 'OBJEKTIF', 'CATATAN'];
+
+
+/**
+ * Refleksi untuk RPH yang sudah disimpan tanpa refleksi (dari Database RPH2027).
+ * Utamakan RPH harian (tarikh) → padanan SP dalam Bank RPH → ayat ringkas dari SP.
+ */
+export function reflectionFor(bank: BankRphDocument | null, e: { date?: string; week?: number; day?: string; sk?: string; sp?: string; language?: string }, enrolment?: number): string {
+  const daily = findDailyRow(bank, e.date, Number(e.week) || null, e.day);
+  const row = daily || matchBankRows(bank, { sk: e.sk || '', sp: e.sp || '', week: Number(e.week) || null }).rows[0];
+  if (row?.reflection) return fillEnrolment(row.reflection, enrolment);
+  const n = enrolment && enrolment > 0 ? String(enrolment) : '___';
+  const sp = describe(splitList(e.sp)[0] || '').replace(/\.$/, '');
+  if (!sp) return '';
+  return e.language === 'BI' ? `___/${n} pupils were able to ${lowerFirst(sp)}.` : `___/${n} orang murid dapat ${lowerFirst(sp)}.`;
+}
