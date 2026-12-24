@@ -143,6 +143,8 @@ export const sheetIdFromUrl = (url: string) => url.match(/\/spreadsheets\/d\/([a
  */
 export async function importGoogleSheet(url: string, defaults: { subject?: string; form?: string } = {}, sheetNames = ['BANK_RPH', 'RPT']): Promise<WorkbookImport> {
   const id = sheetIdFromUrl(url);
+  if (/drive\.google\.com\/(drive\/)?(u\/\d+\/)?folders\//.test(url) || /drive\.google\.com\/file\//.test(url))
+    throw new Error('Ini pautan folder/fail Google Drive, bukan Google Sheet. Untuk RPH lengkap (.docx): buka folder Drive → muat turun fail .docx → tekan butang hijau "Muat naik RPH Lengkap (.docx)" di atas.');
   if (!id) throw new Error('Pautan Google Sheet tidak sah. Salin pautan penuh dari bar alamat (…/spreadsheets/d/…).');
   const XLSX = await import('xlsx');
   const sheets: { name: string; objects: Record<string, any>[] }[] = [];
