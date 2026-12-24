@@ -85,8 +85,9 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
     } catch (e: any) { setError(e.message); } finally { setBusy(''); if (fileRef.current) fileRef.current.value = ''; }
   };
   /** Padankan nama subjek dalam fail dengan senarai subjek sekolah (cth "SENI VISUAL (SSEM)" → "Seni Visual (SSeM)"). */
-  const bestSubject = (raw: string) => subjects.find(x => subjectKey(x) === subjectKey(raw))
-    || subjects.find(x => subjectKey(x).includes(subjectKey(raw)) || subjectKey(raw).includes(subjectKey(x))) || raw;
+  const SUBJ_ALIAS: Record<string, string> = { 'BAHASA INGGERIS': 'ENGLISH', 'PENDIDIKAN SENI VISUAL': 'SENI VISUAL' };
+  const bestSubject = (raw0: string) => { const raw = SUBJ_ALIAS[raw0.trim().toUpperCase()] || raw0; return subjects.find(x => subjectKey(x) === subjectKey(raw))
+    || subjects.find(x => subjectKey(x).includes(subjectKey(raw)) || subjectKey(raw).includes(subjectKey(x))) || raw; };
   const bestForm = (raw: string) => forms.find(x => normForm(x) === normForm(raw)) || raw;
   const onDocx = async (files?: FileList | null) => {
     if (!files?.length) return;

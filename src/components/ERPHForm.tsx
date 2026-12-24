@@ -3,7 +3,7 @@ import SearchSelect from './SearchSelect';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, ERPHData, ERPHStatus, MasterData, ScheduleSlot, DskpDocument, RptDocument, BankRphDocument, PdpcException } from '../types';
-import { isKP2027, KOMPETENSI, KARAKTER, STRATEGI, splitTagged, joinTagged, defaultKp } from '../services/kp2027';
+import { isKP2027, kpLists, STRATEGI, splitTagged, joinTagged, defaultKp } from '../services/kp2027';
 import { buildDbContent, dailyCore, dailyContent, findBankDoc, findDailyRow } from '../services/dbEngine';
 import { planLesson, lessonPosition, findRptDoc, findDskpDoc, lastSpFor, normDay, isFutureWeek, exceptionFor, enrolmentFor } from '../services/autoRphCore';
 import { applyAttendance, attendanceLabel } from '../services/geminiService';
@@ -444,7 +444,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       setFormData(prev => ({
         ...prev,
         language: effectiveLanguage(formData.subject, formData.language),   // PI → JAWI, English → BI
-        ...(isKP2027(prev.className) && !prev.kompetensi ? defaultKp(Number(prev.week) || 1) : {}),
+        ...(isKP2027(prev.className) && !prev.kompetensi ? defaultKp(Number(prev.week) || 1, prev.subject) : {}),
         objective: out.objective,
         activities: out.activities,
         reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : out.reflection,
@@ -532,7 +532,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       });
       setFormData(prev => ({
         ...prev, language: lang, objective: c.objective, activities: c.activities,
-        ...(isKP2027(prev.className) ? { kompetensi: c.kompetensi || prev.kompetensi || defaultKp(Number(prev.week) || 1).kompetensi, karakter: c.karakter || prev.karakter || defaultKp(Number(prev.week) || 1).karakter, strategi: c.strategi || prev.strategi || defaultKp(Number(prev.week) || 1).strategi } : {}),
+        ...(isKP2027(prev.className) ? { kompetensi: c.kompetensi || prev.kompetensi || defaultKp(Number(prev.week) || 1, prev.subject).kompetensi, karakter: c.karakter || prev.karakter || defaultKp(Number(prev.week) || 1, prev.subject).karakter, strategi: c.strategi || prev.strategi || defaultKp(Number(prev.week) || 1, prev.subject).strategi } : {}),
         reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : c.reflection, bbm: 'Lain-lain (nyatakan)',
       }));
       setCustomBbm(c.bbm);
@@ -562,7 +562,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       if (token !== genTokenRef.current) return;   // telah dihentikan
       setFormData(prev => ({
         ...prev, language: effectiveLanguage(formData.subject, formData.language),
-        ...(isKP2027(prev.className) && !prev.kompetensi ? defaultKp(Number(prev.week) || 1) : {}),
+        ...(isKP2027(prev.className) && !prev.kompetensi ? defaultKp(Number(prev.week) || 1, prev.subject) : {}),
         objective: out.objective, activities: out.activities, reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : out.reflection, bbm: 'Lain-lain (nyatakan)',
       }));
       setCustomBbm(out.bbm);
@@ -906,12 +906,12 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                </div>
                )}
                <div className="space-y-1.5">
-                <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Layers size={12}/> {isKP2027(formData.className) ? 'Bidang Pembelajaran' : availableThemes.length > 0 ? 'Bidang / Skill' : labels.field}</label>
+                <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Layers size={12}/> {isKP2027(formData.className) ? (kpLists(formData.subject).field === 'SKILL' ? 'Skill' : 'Bidang Pembelajaran') : availableThemes.length > 0 ? 'Bidang / Skill' : labels.field}</label>
                 <SearchSelect className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
                   value={curBidang} placeholder="Pilih Bidang" options={availableFields} onChange={v => handleFieldChange('field', joinField(curTema, v))} />
                </div>
                <div className="space-y-1.5">
-                <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Edit3 size={12}/> {isKP2027(formData.className) ? 'Subbidang Pembelajaran' : labels.pdpTitle}</label>
+                <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Edit3 size={12}/> {isKP2027(formData.className) ? (kpLists(formData.subject).field === 'SKILL' ? 'Topic' : 'Subbidang Pembelajaran') : labels.pdpTitle}</label>
                 <SearchSelect className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
                   value={String(formData.title ?? '')} placeholder="Pilih Tajuk"
                   options={isPengurusan ? MGMT_TAJUK.map((t, i) => ({ value: t, label: `${i + 1}) ${t}` })) : availableTitles}
@@ -1003,31 +1003,35 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                </div>
             </div>
 
-            {isKP2027(formData.className) && (
+            {isKP2027(formData.className) && (() => {
+              const L = kpLists(formData.subject);
+              return (
               <div className="p-4 sm:p-5 rounded-2xl border border-violet-200 bg-violet-50/50 space-y-4" dir="ltr">
-                <p className="text-[10px] font-black uppercase tracking-widest text-violet-700">B. Kompetensi &amp; Pembentukan Karakter • C. Strategi PdP <span className="font-bold text-violet-400">(Templat KP2027 — Tingkatan 1)</span></p>
+                <p className="text-[10px] font-black uppercase tracking-widest text-violet-700">{L.section} • C. Strategi PdP <span className="font-bold text-violet-400">(Templat KP2027 — Tingkatan 1)</span></p>
                 <div className="grid md:grid-cols-2 gap-4">
-                  {([['kompetensi', 'Kompetensi', KOMPETENSI, '◆'], ['karakter', 'Pembentukan Karakter', KARAKTER, '★']] as const).map(([key, lbl, list, mark]) => {
-                    const cur = splitTagged(formData[key] as string);
-                    const opts = cur.tag && !list.some(x => x.tag === cur.tag) ? [cur.tag, ...list.map(x => x.tag)] : list.map(x => x.tag);
-                    return (
-                      <div key={key} className="space-y-1.5">
-                        <label className="text-[9px] font-black text-violet-600 uppercase ml-1 tracking-widest">{lbl}</label>
-                        <select className="w-full p-3 bg-white border border-violet-200 rounded-xl font-bold text-xs outline-none" value={cur.tag}
-                          onChange={e => { const v = e.target.value; const tag = v === '__CUSTOM__' ? (window.prompt(`Taip ${lbl}:`) || '').trim() : v; if (v === '__CUSTOM__' && !tag) return; setFormData(prev => {
-                            const old = splitTagged(prev[key] as string);
-                            const keepDesc = old.desc && !list.some(x => x.desc === old.desc) ? old.desc : (list.find(x => x.tag === tag)?.desc || old.desc);
-                            return { ...prev, [key]: joinTagged(tag, keepDesc, mark) };
-                          }); }}>
-                          <option value="">Pilih {lbl}</option>
-                          {opts.map(t => <option key={t} value={t}>{t}</option>)}
-                          <option value="__CUSTOM__">✎ Taip sendiri...</option>
-                        </select>
-                        <textarea rows={2} className="w-full p-3 bg-white border border-violet-100 rounded-xl text-xs outline-none" placeholder={`Huraian ${lbl.toLowerCase()} (cth: Murid boleh ...)`}
-                          value={cur.desc} onChange={e => setFormData(prev => ({ ...prev, [key]: joinTagged(splitTagged(prev[key] as string).tag, e.target.value, mark) }))} />
-                      </div>
-                    );
-                  })}
+                  {([['kompetensi', L.kLabel, L.kompetensi, '◆'], ['karakter', 'Pembentukan Karakter', L.karakter, '★']] as const).map(([key, lbl, list, mark]) => (
+                    <div key={key} className="space-y-1.5">
+                      <label className="text-[9px] font-black text-violet-600 uppercase ml-1 tracking-widest">{lbl}</label>
+                      <select className="w-full p-3 bg-white border border-violet-200 rounded-xl font-bold text-xs outline-none" value=""
+                        onChange={e => {
+                          const v = e.target.value; if (!v) return;
+                          const tag = v === '__CUSTOM__' ? (window.prompt(`Taip ${lbl}:`) || '').trim() : v; if (!tag) return;
+                          const line = joinTagged(tag, list.find(x => x.tag === tag)?.desc || '', mark);
+                          setFormData(prev => {
+                            const cur = String(prev[key] || '').trim();
+                            const add = !cur || window.confirm(`Tambah "${tag}" sebagai baris baharu?\n(OK = tambah, Batal = ganti kandungan sedia ada)`);
+                            return { ...prev, [key]: add && cur ? `${cur}\n${line}` : line };
+                          });
+                        }}>
+                        <option value="">+ Pilih {lbl}...</option>
+                        {list.map(x => <option key={x.tag} value={x.tag}>{x.tag}</option>)}
+                        <option value="__CUSTOM__">✎ Taip sendiri...</option>
+                      </select>
+                      <textarea rows={3} className="w-full p-3 bg-white border border-violet-100 rounded-xl text-xs outline-none whitespace-pre-wrap"
+                        placeholder={`${mark} ${list[0].tag} — ${list[0].desc}`}
+                        value={String(formData[key] || '')} onChange={e => setFormData(prev => ({ ...prev, [key]: e.target.value }))} />
+                    </div>
+                  ))}
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-[9px] font-black text-violet-600 uppercase ml-1 tracking-widest">Strategi PdP</label>
@@ -1036,7 +1040,8 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                   <datalist id="kp2027-strategi">{STRATEGI.map(x => <option key={x} value={x} />)}</datalist>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             <div className="p-4 bg-blue-600 text-white rounded-2xl shadow-lg flex flex-col sm:flex-row items-start sm:items-center gap-4">
               <div className="bg-white/20 p-2 rounded-lg hidden sm:block"><Info size={16} /></div>

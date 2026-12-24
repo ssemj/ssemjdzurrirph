@@ -59,7 +59,7 @@ export async function generateForOccurrence(occ: Occurrence, ctx: GenerateCtx): 
         startTime: s.startTime, endTime: s.endTime,
         className: s.className, classTitle: s.classTitle, subject: s.subject,
         field: daily.field || '', title: daily.title || '', sk: daily.sk, sp: daily.sp, core: dailyCore(daily) || 'Teras',
-        ...(isKP2027(s.className) ? { kompetensi: daily.kompetensi || defaultKp(occ.week || 1).kompetensi, karakter: daily.karakter || defaultKp(occ.week || 1).karakter, strategi: daily.strategi || defaultKp(occ.week || 1).strategi } : {}),
+        ...(isKP2027(s.className) ? { kompetensi: daily.kompetensi || defaultKp(occ.week || 1, s.subject).kompetensi, karakter: daily.karakter || defaultKp(occ.week || 1, s.subject).karakter, strategi: daily.strategi || defaultKp(occ.week || 1, s.subject).strategi } : {}),
         objective: c.objective, activities: c.activities, bbm: c.bbm,
         reflection: exc ? exc.reflectionText : isFutureWeek(occ.date) ? '' : c.reflection,
         enrolment, pdpcExceptionId: exc?.id,
@@ -130,7 +130,7 @@ export async function generateForOccurrence(occ: Occurrence, ctx: GenerateCtx): 
     className: s.className, classTitle: s.classTitle, subject: s.subject,
     field: plan.field, title: plan.title, sk: plan.sk, sp: plan.sp, core: 'Teras',
     objective: ai.objective, activities: ai.activities, bbm: ai.bbm,
-    ...(isKP2027(s.className) ? (() => { const d = defaultKp(occ.week || 1), x = ai as any;
+    ...(isKP2027(s.className) ? (() => { const d = defaultKp(occ.week || 1, s.subject), x = ai as any;
       return { kompetensi: x.kompetensi || d.kompetensi, karakter: x.karakter || d.karakter, strategi: x.strategi || d.strategi }; })() : {}),
     // PdPC ditunda → ayat khas; minggu hadapan → refleksi diisi selepas PdP
     reflection: exc ? exc.reflectionText : isFutureWeek(occ.date) ? '' : ai.reflection,
