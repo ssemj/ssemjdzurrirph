@@ -5,10 +5,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Database, Download, Upload, Link2, Loader2, CheckCircle2, XCircle, AlertTriangle, Trash2, Eye, X, Save, ExternalLink, Plus, FolderOpen } from 'lucide-react';
 import type { BankRphDocument, DskpDocument, MasterData, RptDocument, SsemjDocLink, TeacherTimetable, UserProfile } from '../types';
-import { deleteBank, deleteDocLink, downloadTemplate, importGoogleSheet, importWorkbookFile, loadDocLinks, saveBank, saveDocLink, WorkbookImport } from '../services/bankService';
+import { deleteBank, deleteDocLink, downloadTemplate, importGoogleSheet, importWorkbookFile, loadDocLinks, saveBank, saveDailyBank, saveDocLink, WorkbookImport } from '../services/bankService';
+import { importRphDocx } from '../services/rphDocxImport';
 import { saveRpt } from '../services/rptService';
 import { findBankDoc } from '../services/dbEngine';
-import { findDskpDoc, findRptDoc, isManagement } from '../services/autoRphCore';
+import { findDskpDoc, findRptDoc, isManagement, subjectKey, normForm } from '../services/autoRphCore';
 import { useActiveYear, getImportYear, pickDocsForYear } from '../services/yearService';
 
 interface Props {
@@ -47,6 +48,9 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [viewing, setViewing] = useState<BankRphDocument | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const docxRef = useRef<HTMLInputElement>(null);
+  // RPH lengkap harian (.docx) — Database RPH2027
+  const [docxDraft, setDocxDraft] = useState<{ file: string; subject: string; form: string; rows: BankRphDocument['rows']; on: boolean }[]>([]);
 
   const subjects = useMemo(() => Array.from(new Set([...(masterData.subjects || []), ...timetable.slots.map(s => s.subject)])).filter(s => s && !isManagement(s)).sort(), [masterData.subjects, timetable.slots]);
   const forms = useMemo(() => Array.from(new Set([...Object.keys(masterData.classes || {}), ...timetable.slots.map(s => s.className)])).filter(Boolean).sort(), [masterData.classes, timetable.slots]);
@@ -80,6 +84,43 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
       openDraft(await importWorkbookFile(f, { subject: defSubject, form: defForm }), f.name);
     } catch (e: any) { setError(e.message); } finally { setBusy(''); if (fileRef.current) fileRef.current.value = ''; }
   };
+  /** Padankan nama subjek dalam fail dengan senarai subjek sekolah (cth "SENI VISUAL (SSEM)" → "Seni Visual (SSeM)"). */
+  const bestSubject = (raw: string) => subjects.find(x => subjectKey(x) === subjectKey(raw))
+    || subjects.find(x => subjectKey(x).includes(subjectKey(raw)) || subjectKey(raw).includes(subjectKey(x))) || raw;
+  const bestForm = (raw: string) => forms.find(x => normForm(x) === normForm(raw)) || raw;
+  const onDocx = async (files?: FileList | null) => {
+    if (!files?.length) return;
+    setError(''); setMsg('');
+    const out: typeof docxDraft = [];
+    try {
+      for (const f of Array.from(files)) {
+        setBusy(`Membaca ${f.name}...`);
+        const r = await importRphDocx(f);
+        out.push({ file: f.name, subject: defSubject || bestSubject(r.subject), form: defForm || bestForm(r.form), rows: r.rows, on: true });
+      }
+      setDocxDraft(out);
+    } catch (e: any) { setError(e.message); } finally { setBusy(''); if (docxRef.current) docxRef.current.value = ''; }
+  };
+  const saveDocx = async () => {
+    setError('');
+    const blocked: string[] = [];
+    let n = 0, total = 0;
+    try {
+      for (const d of docxDraft.filter(x => x.on)) {
+        if (!d.subject || !d.form) { blocked.push(`${d.file} (pilih Subjek & Tingkatan)`); continue; }
+        const existing = findBankDoc(bankDocs, d.subject, d.form) as any;
+        const by = blockedBy(existing);
+        if (by) { blocked.push(`${d.subject} ${d.form} (oleh ${by})`); continue; }
+        setBusy(`Menyimpan Database RPH2027 ${d.subject} ${d.form}...`);
+        await saveDailyBank({ subject: d.subject, form: d.form, rows: d.rows, sourceFile: d.file, updatedBy: user.name, year: activeYear }, existing && !existing.legacy ? existing : null);
+        n++; total += d.rows.length;
+      }
+      setDocxDraft([]);
+      setMsg(`✅ Database RPH2027: ${total} RPH harian disimpan (${n} subjek/tingkatan). Guru yang memilih Option B akan mendapat RPH ini secara automatik mengikut tarikh kelas.` + (blocked.length ? ` Tidak disimpan: ${blocked.join('; ')}.` : ''));
+      if (n) onBankUpdated();
+    } catch (e: any) { setError(e.message); } finally { setBusy(''); }
+  };
+
   const onSheet = async () => {
     setError(''); setMsg('');
     try {
@@ -129,7 +170,7 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
       {/* Kesediaan */}
       <div className={card}>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-          <h2 className="font-extrabold text-slate-900 flex items-center gap-2"><Database size={18} className="text-indigo-600" />Database SSEMJ {activeYear}</h2>
+          <h2 className="font-extrabold text-slate-900 flex items-center gap-2"><Database size={18} className="text-indigo-600" />Database RPH{activeYear} (SSEMJ)</h2>
           <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700">Mod Database: tanpa AI</span>
         </div>
         <p className="text-xs text-slate-500 mb-4">SK, SP &amp; Objektif diambil dari <b>RPT</b> minggu semasa. Aktiviti, BBM &amp; Refleksi diambil dari <b>Bank RPH</b> (padanan SP). Jika tiada padanan → templat ayat tetap (ditanda “perlu semak”).</p>
@@ -143,7 +184,7 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
                     <td className="py-2 pr-3 font-bold text-slate-800">{r.subject}</td>
                     <td className="pr-3">{r.form}</td>
                     <td className="pr-3"><Status ok={!!r.rpt} warn={!!r.rpt?.legacy} text={r.rpt ? (r.rpt.legacy ? `RPT lama${r.rpt.year ? ` (${r.rpt.year})` : ''}` : `${r.rpt.rows.length} minggu`) : 'Tiada'} /></td>
-                    <td className="pr-3"><Status ok={!!r.bank} warn={!!r.bank?.legacy} text={r.bank ? `${r.bank.rows.length} SP${r.bank.legacy ? ' (lama)' : ''}` : 'Tiada → templat'} /></td>
+                    <td className="pr-3"><Status ok={!!r.bank} warn={!!r.bank?.legacy} text={r.bank ? `${bankCount(r.bank)}${r.bank.legacy ? ' (lama)' : ''}` : 'Tiada → templat'} /></td>
                     <td><Status ok={r.dskp} text={r.dskp ? 'Ada' : 'Tiada'} /></td>
                   </tr>
                 ))}
@@ -167,7 +208,10 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
           <button onClick={() => downloadTemplate({ subject: defSubject, form: defForm })} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-700 hover:border-slate-400"><Download size={15} />Templat Excel</button>
           <button onClick={() => fileRef.current?.click()} disabled={!!busy} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold disabled:opacity-50"><Upload size={15} />Muat naik Excel / CSV</button>
           <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => onFile(e.target.files?.[0])} />
+          <button onClick={() => docxRef.current?.click()} disabled={!!busy} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"><Upload size={15} />Muat naik RPH Lengkap (.docx)</button>
+          <input ref={docxRef} type="file" multiple accept=".docx" className="hidden" onChange={e => onDocx(e.target.files)} />
         </div>
+        <p className="text-[11px] text-slate-500 -mt-2 mb-4"><b>RPH Lengkap (.docx)</b> = fail dari folder Drive “RPH lengkap SSEMJ 2027” (cth <i>RPH Harian 2027 07 Seni Visual (SSeM) T1.docx</i>): satu RPH sehari mengikut minggu (M1, M2…) &amp; tarikh. Muat turun dari Drive, kemudian muat naik di sini — boleh pilih banyak fail sekali gus.</p>
         <span className={label}>Atau import dari Google Drive (Google Sheet)</span>
         <div className="flex flex-col sm:flex-row gap-2">
           <input className={input} placeholder="https://docs.google.com/spreadsheets/d/…" value={sheetUrl} onChange={e => setSheetUrl(e.target.value)} />
@@ -178,6 +222,46 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
         {error && <p className="mt-3 text-xs font-semibold text-rose-600 flex gap-2"><AlertTriangle size={14} className="shrink-0" />{error}</p>}
         {msg && <p className="mt-3 text-xs font-semibold text-emerald-700">{msg}</p>}
       </div>
+
+      {/* Pratonton RPH Lengkap (.docx) */}
+      {docxDraft.length > 0 && (
+        <div className={card + ' border-emerald-300'}>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-extrabold text-slate-900">Pratonton Database RPH2027 ({docxDraft.reduce((a, d) => a + d.rows.length, 0)} RPH harian)</h2>
+            <button onClick={() => setDocxDraft([])} className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500"><X size={16} /></button>
+          </div>
+          <div className="space-y-2">
+            {docxDraft.map((d, i) => {
+              const dates = d.rows.map(r => r.date).filter(Boolean).sort() as string[];
+              const weeks = Array.from(new Set(d.rows.map(r => r.week).filter(Boolean)));
+              const upd = (patch: Partial<typeof d>) => setDocxDraft(list => list.map((x, j) => j === i ? { ...x, ...patch } : x));
+              return (
+                <div key={i} className="p-3 rounded-xl border border-slate-200 text-xs space-y-2">
+                  <label className="flex items-start gap-3">
+                    <input type="checkbox" className="mt-0.5 accent-emerald-600" checked={d.on} onChange={e => upd({ on: e.target.checked })} />
+                    <span className="min-w-0"><b className="text-slate-900">{d.file}</b><br />
+                      <span className="text-slate-500">{d.rows.length} RPH • {weeks.length} minggu (M{weeks[0]}–M{weeks[weeks.length - 1]}) • {dates[0]} → {dates[dates.length - 1]}</span></span>
+                  </label>
+                  <div className="grid sm:grid-cols-2 gap-2 pl-6">
+                    <div><span className={label}>Subjek (ikut Jadual Waktu)</span>
+                      <select className={input} value={d.subject} onChange={e => upd({ subject: e.target.value })}>
+                        {!subjects.includes(d.subject) && <option value={d.subject}>{d.subject || '— pilih —'}</option>}
+                        {subjects.map(x => <option key={x}>{x}</option>)}
+                      </select></div>
+                    <div><span className={label}>Tingkatan</span>
+                      <select className={input} value={d.form} onChange={e => upd({ form: e.target.value })}>
+                        {!forms.includes(d.form) && <option value={d.form}>{d.form || '— pilih —'}</option>}
+                        {forms.map(x => <option key={x}>{x}</option>)}
+                      </select></div>
+                  </div>
+                  <p className="pl-6 text-slate-500 truncate">{d.rows.slice(0, 2).map(r => `${r.day} ${r.date}: ${r.sp}`).join(' | ')}</p>
+                </div>
+              );
+            })}
+          </div>
+          <button onClick={saveDocx} disabled={!!busy || !docxDraft.some(d => d.on)} className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"><Save size={15} />Simpan ke Database RPH2027</button>
+        </div>
+      )}
 
       {/* Pratonton import */}
       {draft && (
@@ -228,7 +312,7 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-slate-900">{d.subject} <span className="font-normal text-slate-500">• {d.form}</span>
                     {d.legacy ? <span className="ml-2 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">{d.year || 'lama'}</span> : d.year && <span className="ml-2 text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">{d.year}</span>}</p>
-                  <p className="text-[11px] text-slate-500">{d.rows.length} SP • {d.updatedBy || '—'} • {d.sourceFile || ''}</p>
+                  <p className="text-[11px] text-slate-500">{bankCount(d)} • {d.updatedBy || '—'} • {d.sourceFile || ''}</p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button onClick={() => setViewing(d)} className="p-2 rounded-lg text-slate-500 hover:bg-slate-100" title="Lihat"><Eye size={15} /></button>
@@ -250,10 +334,10 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
               <button onClick={() => setViewing(null)} className="p-2 rounded-xl text-slate-400 hover:text-rose-500"><X size={18} /></button>
             </div>
             <table className="w-full text-[11px] align-top">
-              <thead><tr className="text-left text-slate-500 border-b"><th className="p-1.5">M</th><th className="p-1.5">SP</th><th className="p-1.5">Objektif</th><th className="p-1.5">Aktiviti</th><th className="p-1.5">BBM</th><th className="p-1.5">Refleksi</th></tr></thead>
+              <thead><tr className="text-left text-slate-500 border-b"><th className="p-1.5">M</th><th className="p-1.5">Tarikh</th><th className="p-1.5">SP</th><th className="p-1.5">Objektif</th><th className="p-1.5">Aktiviti</th><th className="p-1.5">BBM</th><th className="p-1.5">Refleksi</th></tr></thead>
               <tbody>{viewing.rows.map((r, i) => (
                 <tr key={i} className="border-b border-slate-50 align-top">
-                  <td className="p-1.5">{r.week || ''}</td><td className="p-1.5 font-semibold">{r.sp || r.sk}</td>
+                  <td className="p-1.5">{r.week || ''}</td><td className="p-1.5 whitespace-nowrap">{r.date ? `${r.day || ''} ${r.date}` : ''}</td><td className="p-1.5 font-semibold">{r.sp || r.sk}</td>
                   <td className="p-1.5 whitespace-pre-line">{r.objective}</td><td className="p-1.5 whitespace-pre-line">{r.activities}</td>
                   <td className="p-1.5">{r.bbm}</td><td className="p-1.5">{r.reflection}</td>
                 </tr>
@@ -264,6 +348,12 @@ const SsemjDatabaseTab: React.FC<Props> = ({ user, isAdmin, masterData, dskpDocs
       )}
     </div>
   );
+};
+
+/** "152 RPH harian + 20 SP" */
+const bankCount = (d: BankRphDocument) => {
+  const daily = d.rows.filter(r => r.date).length, sp = d.rows.length - daily;
+  return [daily && `${daily} RPH harian`, sp && `${sp} SP`].filter(Boolean).join(' + ') || '0';
 };
 
 const Status: React.FC<{ ok: boolean; warn?: boolean; text: string }> = ({ ok, warn, text }) => (

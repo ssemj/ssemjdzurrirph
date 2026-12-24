@@ -46,9 +46,9 @@ const AutoRphTodayCard: React.FC<Props> = ({ teacherId, slots, erphs, calendar, 
         <div className="flex items-start gap-3">
           <div className="h-11 w-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0"><Bot size={22} /></div>
           <div>
-            <h2 className="text-base md:text-lg font-extrabold text-slate-900">RPH Automatik {isDb ? '• Database SSEMJ' : '• Gemini AI'}</h2>
+            <h2 className="text-base md:text-lg font-extrabold text-slate-900">RPH Automatik {isDb ? '• Option B: Database RPH2027' : '• Option A: Jana AI'}</h2>
             <p className="text-xs text-slate-500">
-              {isDb ? 'Jadual + RPT + Bank RPH (tanpa AI).' : 'Jadual + RPT + DSKP → Gemini AI.'}{' '}
+              {isDb ? 'Jadual + RPH siap Database RPH2027 ikut tarikh (tanpa AI).' : 'Jadual + RPT + DSKP → Gemini AI.'}{' '}
               {autoPilot.enabled
                 ? <span className="text-emerald-700 font-semibold">Auto-jana AKTIF ({!isDb && autoPilot.geminiSchedule === 'MINGGUAN' ? 'mingguan' : `${autoPilot.leadHours} jam sebelum kelas`})</span>
                 : <span className="text-amber-700 font-semibold">Auto-jana DIMATIKAN</span>}

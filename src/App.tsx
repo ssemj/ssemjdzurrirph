@@ -685,6 +685,15 @@ const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [masterSchedule, timetable?.updatedAt]);
 
+  /** Option A (Jana AI) / Option B (Database RPH2027) — dipilih guru dalam borang RPH */
+  const handleEngineChange = async (engine: 'DATABASE' | 'GEMINI') => {
+    if (!user) return;
+    const base: TeacherTimetable = timetable || { teacherId: user.id, teacherName: user.name, slots: [], autoPilot: { ...DEFAULT_AUTOPILOT } };
+    const next: TeacherTimetable = { ...base, autoPilot: { ...base.autoPilot, engine } };
+    setTimetable(next);
+    try { await saveTimetable(next); } catch (e) { console.warn('Gagal simpan pilihan sumber RPH:', e); }
+  };
+
   const handleSaveTimetable = async (tt: TeacherTimetable) => {
     if (!user) return;
     const next = { ...tt, teacherId: user.id, teacherName: user.name, slots: tt.slots.map(s => ({ ...s, teacherId: user.id })) };
@@ -783,7 +792,7 @@ const App: React.FC = () => {
         onProgress: (message, done, total) => setAutoRun({ running: true, message, done, total }),
       });
       setAutoResults(report.results);
-      if (report.created > 0) showNotification(`${engineOf(timetable.autoPilot) === 'DATABASE' ? '📚' : '🤖'} ${report.created} RPH dijana ${engineOf(timetable.autoPilot) === 'DATABASE' ? 'dari Database SSEMJ' : 'oleh Gemini AI'}${report.skipped ? ` • ${report.skipped} dilangkau` : ''}`, 'success');
+      if (report.created > 0) showNotification(`${engineOf(timetable.autoPilot) === 'DATABASE' ? '📚' : '🤖'} ${report.created} RPH dijana ${engineOf(timetable.autoPilot) === 'DATABASE' ? 'dari Database RPH2027' : 'oleh Gemini AI'}${report.skipped ? ` • ${report.skipped} dilangkau` : ''}`, 'success');
       else if (autoStopRef.current) showNotification('Penjanaan dihentikan. Guru boleh jana secara manual.', 'info');
       else if (mode !== 'AUTO_24J') {
         const why = report.results.find(r => r.status === 'SKIPPED' || r.status === 'ERROR')?.message;
@@ -1797,6 +1806,7 @@ const App: React.FC = () => {
           rptDocs={rptForYear}
           bankDocs={bankForYear}
           engine={engineOf(timetable?.autoPilot)}
+          onEngineChange={handleEngineChange}
           autoRun={autoRun}
           onGenerateWeek={(d) => runAuto('WEEK', d)}
           onStopAuto={stopAuto}

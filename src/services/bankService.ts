@@ -25,10 +25,12 @@ const cleanRows = (rows: BankRphRow[]): BankRphRow[] => {
   const seen = new Set<string>();
   return rows.map(r => ({
     ...(Number(r.week) > 0 ? { week: Number(r.week) } : {}),
+    ...(r.date ? { date: t(r.date) } : {}), ...(r.day ? { day: t(r.day) } : {}),
     title: t(r.title), field: t(r.field), sk: t(r.sk), sp: t(r.sp),
     objective: t(r.objective), activities: t(r.activities), bbm: t(r.bbm), reflection: t(r.reflection),
+    ...(r.kompetensi ? { kompetensi: t(r.kompetensi) } : {}), ...(r.karakter ? { karakter: t(r.karakter) } : {}), ...(r.strategi ? { strategi: t(r.strategi) } : {}),
   })).filter(r => (r.sk || r.sp) && (r.activities || r.objective)).filter(r => {
-    const k = `${r.week || ''}|${r.sp}|${r.sk}|${r.activities.slice(0, 40)}`;
+    const k = `${r.date || ''}|${r.week || ''}|${r.sp}|${r.sk}|${r.activities.slice(0, 40)}`;
     if (seen.has(k)) return false; seen.add(k); return true;
   });
 };
@@ -56,6 +58,18 @@ export async function saveBank(input: { subject: string; form: string; rows: Ban
 }
 
 export const deleteBank = (id: string) => withTimeout(deleteDoc(doc(db, BANK, id))).then(() => bumpVersion(BANK));
+
+/**
+ * Simpan RPH lengkap harian (import .docx) ke Database RPH2027.
+ * Baris SP sedia ada (tanpa tarikh) dikekalkan; baris harian untuk tarikh yang sama diganti.
+ */
+export async function saveDailyBank(input: { subject: string; form: string; rows: BankRphRow[]; sourceFile?: string; updatedBy?: string; year?: string }, existing?: BankRphDocument | null): Promise<BankRphDocument> {
+  const dates = new Set(input.rows.map(r => r.date).filter(Boolean));
+  const keep = (existing?.rows || []).filter(r => !r.date || !dates.has(r.date));
+  const rows = [...input.rows, ...keep].sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9')) || (Number(a.week) || 99) - (Number(b.week) || 99));
+  const srcs = Array.from(new Set([existing?.sourceFile, input.sourceFile].filter(Boolean) as string[])).join(' + ');
+  return saveBank({ ...input, rows, sourceFile: srcs || input.sourceFile, year: input.year || existing?.year });
+}
 
 // ---------------- Pautan dokumen (Google Drive) ----------------
 export async function loadDocLinks(): Promise<SsemjDocLink[]> {

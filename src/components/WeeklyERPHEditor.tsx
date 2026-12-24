@@ -52,6 +52,7 @@ interface Props {
   /** Database SSEMJ (Bank RPH) & enjin penjanaan guru */
   bankDocs?: BankRphDocument[];
   engine?: 'DATABASE' | 'GEMINI';
+  onEngineChange?: (engine: 'DATABASE' | 'GEMINI') => void;
   /** Status penjanaan AI pukal & tindakan */
   autoRun?: { running: boolean; message: string; done: number; total: number };
   onGenerateWeek?: (date: string) => void;
@@ -79,7 +80,7 @@ interface Props {
 }
 
 const WeeklyERPHEditor: React.FC<Props> = ({
-  user, masterData, dskpDocs = [], rptDocs = [], bankDocs = [], engine = 'DATABASE', autoRun, onGenerateWeek, onStopAuto, deletedErphs = [], pdpcExceptions = [], classSizes = {}, onDelete, onSkipSlot, erphs, masterSchedule, initialErph, initialWeek, onSave, onSaveMany, calendar, onClose, onPreviewWeek,
+  user, masterData, dskpDocs = [], rptDocs = [], bankDocs = [], engine = 'DATABASE', onEngineChange, autoRun, onGenerateWeek, onStopAuto, deletedErphs = [], pdpcExceptions = [], classSizes = {}, onDelete, onSkipSlot, erphs, masterSchedule, initialErph, initialWeek, onSave, onSaveMany, calendar, onClose, onPreviewWeek,
 }) => {
   const isMine = (e: ERPHData) =>
     String(e.teacherId || '').trim().toLowerCase() === String(user.id || '').trim().toLowerCase() ||
@@ -499,6 +500,7 @@ const WeeklyERPHEditor: React.FC<Props> = ({
                 rptDocs={rptDocs}
                 bankDocs={bankDocs}
                 engine={engine}
+                onEngineChange={onEngineChange}
                 pdpcExceptions={pdpcExceptions}
                 classSizes={classSizes}
                 erphs={erphs}

@@ -21,6 +21,35 @@ const lowerFirst = (s: string) => (!s ? s : s === s.toUpperCase() && /[A-Z]{3}/.
 export const findBankDoc = (docs: BankRphDocument[], subject?: string, form?: string) =>
   docs.find(d => subjectKey(d.subject) === subjectKey(subject) && normForm(d.form) === normForm(form)) || null;
 
+/**
+ * Database RPH2027: RPH lengkap untuk TARIKH kelas (import .docx harian).
+ * Padanan: tarikh tepat → minggu + hari yang sama. Pulangkan null jika tiada.
+ */
+export function findDailyRow(bank: BankRphDocument | null, date?: string, week?: number | null, day?: string): BankRphRow | null {
+  const rows = (bank?.rows || []).filter(r => r.date || (r.day && r.week));
+  if (!rows.length) return null;
+  if (date) { const hit = rows.find(r => r.date === date); if (hit) return hit; }
+  const d = norm(day);
+  if (week != null && d) { const hit = rows.find(r => Number(r.week) === Number(week) && norm(r.day) === d); if (hit) return hit; }
+  return null;
+}
+
+/** Teras / Nilai untuk RPH dari Database RPH2027: Strategi, Kompetensi & Karakter. */
+export const dailyCore = (r: BankRphRow) => [
+  r.strategi && `Strategi: ${r.strategi}`,
+  r.kompetensi && `Kompetensi: ${r.kompetensi.replace(/^[◆★•]\s*/, '')}`,
+  r.karakter && `Karakter: ${r.karakter.replace(/^[◆★•]\s*/, '')}`,
+].filter(Boolean).join(' | ');
+
+/** Kandungan RPH dari baris harian (bilangan murid diisi dalam refleksi "___/___"). */
+export function dailyContent(r: BankRphRow, enrolment?: number): DbContent {
+  return {
+    objective: r.objective || '', activities: r.activities || '', bbm: r.bbm || '',
+    reflection: fillEnrolment(r.reflection || '', enrolment),
+    source: 'BANK', matchedBy: r.date ? `RPH ${r.day || ''} ${r.date}`.replace(/\s+/g, ' ') : `M${r.week} ${r.day || ''}`.trim(),
+  };
+}
+
 export interface DbPlanInput {
   subject: string;
   title: string;

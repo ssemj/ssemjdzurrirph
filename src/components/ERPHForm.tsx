@@ -3,7 +3,7 @@ import SearchSelect from './SearchSelect';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, ERPHData, ERPHStatus, MasterData, ScheduleSlot, DskpDocument, RptDocument, BankRphDocument, PdpcException } from '../types';
-import { buildDbContent, findBankDoc } from '../services/dbEngine';
+import { buildDbContent, dailyCore, dailyContent, findBankDoc, findDailyRow } from '../services/dbEngine';
 import { planLesson, lessonPosition, findRptDoc, findDskpDoc, lastSpFor, normDay, isFutureWeek, exceptionFor, enrolmentFor } from '../services/autoRphCore';
 import { applyAttendance, attendanceLabel } from '../services/geminiService';
 import { reasonLabel } from '../services/pdpcService';
@@ -37,6 +37,8 @@ interface ERPHFormProps {
   /** Database SSEMJ: Bank RPH + enjin (DATABASE = tanpa AI) */
   bankDocs?: BankRphDocument[];
   engine?: 'DATABASE' | 'GEMINI';
+  /** Guru tukar Option A (Jana AI) / Option B (Database RPH2027) — disimpan dalam tetapan auto-jana */
+  onEngineChange?: (engine: 'DATABASE' | 'GEMINI') => void;
   /** true = slot kosong diisi automatik (RPT/DSKP + Gemini) sebaik dibuka */
   autoFill?: boolean;
   /** PdPC tidak dapat dijalankan (kursus, MC ...) — refleksi automatik */
@@ -45,7 +47,7 @@ interface ERPHFormProps {
   classSizes?: Record<string, { count: number }>;
 }
 
-const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData, erphs = [], masterSchedule = [], initialData, dskpDocs = [], embedded = false, onSaved, rptDocs = [], bankDocs = [], engine = 'DATABASE', autoFill = true, pdpcExceptions = [], classSizes = {} }) => {
+const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData, erphs = [], masterSchedule = [], initialData, dskpDocs = [], embedded = false, onSaved, rptDocs = [], bankDocs = [], engine: engineProp = 'DATABASE', onEngineChange, autoFill = true, pdpcExceptions = [], classSizes = {} }) => {
   const bbmOptions = masterData.bbmOptions || [
     'Buku Teks',
     'Nota',
@@ -56,6 +58,9 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
   ];
   
   const [loading, setLoading] = useState(false);
+  // Option A: Jana AI (GEMINI) | Option B: Database RPH2027 (DATABASE)
+  const [engine, setEngine] = useState<'DATABASE' | 'GEMINI'>(engineProp);
+  useEffect(() => { setEngine(engineProp); }, [engineProp]);
   const [draftSaved, setDraftSaved] = useState(false);
     const isCustomBbm = initialData?.bbm && !bbmOptions.includes(initialData.bbm);
   const [customBbm, setCustomBbm] = useState(isCustomBbm ? initialData.bbm : '');
@@ -462,8 +467,30 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
     return (c && list.find(x => codeOf(x) === c)) || list.find(x => x.trim().toLowerCase() === text.trim().toLowerCase()) || text.trim();
   };
 
-  const handleAutoFill = async (withAi = true) => {
+  const handleAutoFill = async (withAi = true, eng: 'DATABASE' | 'GEMINI' = engine) => {
     if (!formData.subject || !formData.className) { alert('Pilih Mata Pelajaran dan Tingkatan dahulu.'); return; }
+    // ---- Option B: Database RPH2027 — RPH lengkap untuk tarikh ini → isi semua medan (guru boleh sunting) ----
+    if (eng === 'DATABASE') {
+      const daily = findDailyRow(findBankDoc(bankDocs, formData.subject, formData.className), formData.date, Number(formData.week) || null, formData.day);
+      if (daily) {
+        const allSps = Object.values(formOpts.skIndex).flatMap(m => Object.keys(m || {}));
+        const sps = String(daily.sp || '').split(/\s*;\s*/).filter(Boolean).map(sp => matchOpt(allSps, sp));
+        const sks = String(daily.sk || '').split(/\s*;\s*/).filter(Boolean).map(sk => matchOpt(formOpts.sks, sk));
+        const lang = effectiveLanguage(formData.subject, formData.language);
+        const c = dailyContent(daily, enrolment || undefined);
+        setSelectedSKs(sks); setSelectedSPs(sps);
+        setFormData(prev => ({
+          ...prev, language: lang,
+          field: joinField(curTema, daily.field || curBidang || ''), title: daily.title || prev.title,
+          sk: sks.join('; '), sp: sps.join('; '), core: dailyCore(daily) || prev.core,
+          objective: c.objective, activities: c.activities, bbm: 'Lain-lain (nyatakan)',
+          reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : applyAttendance(c.reflection, lang, prev.attendance, enrolment || undefined),
+        }));
+        setCustomBbm(c.bbm);
+        setAutoMsg(`📚 Option B: RPH diisi dari Database RPH2027 (${c.matchedBy}). Sila semak, sunting jika perlu & tekan Simpan.${noReflection ? ' Refleksi dikosongkan (minggu hadapan).' : ''}`);
+        return;
+      }
+    }
     const rpt = findRptDoc(rptDocs, formData.subject, formData.className);
     const dskp = findDskpDoc(dskpDocs, formData.subject, formData.className);
     const mySlots = masterSchedule.filter(sl => sl.teacherId === user.id);
@@ -494,7 +521,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
     setSelectedSKs(sks); setSelectedSPs(sps);
     setFormData(prev => ({ ...prev, title, field, sk: sks.join('; '), sp: sps.join('; ') }));
     // ---- Mod Database SSEMJ: kandungan dari RPT + Bank RPH, tanpa AI ----
-    if (withAi && engine === 'DATABASE') {
+    if (withAi && eng === 'DATABASE') {
       const lang = effectiveLanguage(formData.subject, formData.language);
       const c = buildDbContent(findBankDoc(bankDocs, formData.subject, formData.className), {
         subject: formData.subject, title, sk: sks.join('; '), sp: sps.join('; '), objective: plan.objective, notes: plan.notes,
@@ -546,12 +573,13 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
     if (!autoFill || autoDoneRef.current || isPengurusan) return;
     if (initialData?.sk || initialData?.sp || initialData?.objective) return;
     if (!formData.subject || !formData.className) return;
-    const ready = formOpts.sks.length > 0 || !!findRptDoc(rptDocs, formData.subject, formData.className);
+    const ready = formOpts.sks.length > 0 || !!findRptDoc(rptDocs, formData.subject, formData.className)
+      || (engine === 'DATABASE' && !!findBankDoc(bankDocs, formData.subject, formData.className));
     if (!ready) return;
     autoDoneRef.current = true;
     handleAutoFill(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoFill, formOpts.sks.length, rptDocs.length, formData.subject, formData.className]);
+  }, [autoFill, formOpts.sks.length, rptDocs.length, bankDocs.length, formData.subject, formData.className]);
 
   // Tukar kandungan Rumi → Jawi menggunakan Gemini
   const handleJawiConversion = async () => {
@@ -711,6 +739,42 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
         </div>}
 
         <form onSubmit={handleSubmit} className="space-y-8 relative z-10" dir={isPendidikanIslam ? 'rtl' : 'ltr'}>
+          {/* ===== Pilih sumber pengisian: Option A (AI) / Option B (Database RPH2027) ===== */}
+          <div className="p-3 sm:p-4 rounded-2xl border-2 border-slate-100 bg-white" dir="ltr">
+            <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2">Sumber pengisian RPH — pilih sebelum isi</p>
+            <div className="grid grid-cols-2 gap-2">
+              {([
+                ['GEMINI', 'Option A: Jana AI', 'Gemini menulis objektif, aktiviti & refleksi'],
+                ['DATABASE', 'Option B: Database RPH2027', 'RPH siap SSEMJ ikut tarikh & minggu — tinggal sunting'],
+              ] as const).map(([id, t, d]) => (
+                <button key={id} type="button" disabled={loading}
+                  onClick={() => {
+                    if (engine === id) return;
+                    setEngine(id); onEngineChange?.(id);
+                    const empty = !formData.objective && !formData.activities;
+                    if (formData.subject && formData.className && (empty || confirm(`Tukar ke ${t} dan isi semula RPH ini? Kandungan semasa akan diganti.`))) handleAutoFill(true, id);
+                    else setAutoMsg(`Sumber ditukar ke ${t}. Tekan AUTO ISI untuk mengisi.`);
+                  }}
+                  className={`text-left p-3 rounded-xl border-2 transition-all disabled:opacity-60 ${engine === id ? (id === 'DATABASE' ? 'border-emerald-500 bg-emerald-50' : 'border-indigo-500 bg-indigo-50') : 'border-slate-200 hover:border-slate-300'}`}>
+                  <p className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                    {id === 'DATABASE' ? <Database size={14} className="text-emerald-600 shrink-0" /> : <Sparkles size={14} className="text-indigo-600 shrink-0" />}{t}
+                    {engine === id && <CheckCircle size={14} className={`ml-auto shrink-0 ${id === 'DATABASE' ? 'text-emerald-600' : 'text-indigo-600'}`} />}
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5">{d}</p>
+                </button>
+              ))}
+            </div>
+            {engine === 'DATABASE' && formData.subject && formData.className && !isPengurusan && (() => {
+              const bank = findBankDoc(bankDocs, formData.subject, formData.className);
+              const daily = findDailyRow(bank, formData.date, Number(formData.week) || null, formData.day);
+              return <p className={`mt-2 text-[11px] font-semibold ${daily ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {daily ? `✓ RPH siap tersedia untuk ${daily.day || formData.day}, ${daily.date || formData.date} (M${daily.week || formData.week}): ${daily.sp.slice(0, 90)}`
+                  : bank ? '⚠ Tiada RPH siap untuk tarikh ini dalam Database RPH2027 — diisi dari RPT + Bank RPH (padanan SP) atau templat.'
+                  : `⚠ Database RPH2027 belum ada untuk ${formData.subject} ${formData.className}. Muat naik di Pusat RPH Automatik → Database.`}
+              </p>;
+            })()}
+          </div>
+
           {/* Header Info Section */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-50/50 p-4 sm:p-6 rounded-2xl border border-slate-100">
             <div className="space-y-1.5">
@@ -947,7 +1011,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                   className="flex-1 sm:flex-none justify-center bg-amber-400 text-slate-900 px-4 py-3 sm:py-2 rounded-xl font-black text-[10px] uppercase flex items-center gap-2 hover:bg-amber-300 transition-all disabled:opacity-50"
                 >
                   {loading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-                  {engine === 'DATABASE' ? 'AUTO ISI (RPT + DATABASE)' : 'AUTO ISI (RPT + AI)'}
+                  {engine === 'DATABASE' ? 'AUTO ISI (DATABASE RPH2027)' : 'AUTO ISI (RPT + AI)'}
                 </button>
                 {loading && (
                   <button type="button" onClick={stopGeneration} title="Henti penjanaan Gemini"

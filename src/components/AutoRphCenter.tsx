@@ -24,7 +24,7 @@ import { getGeminiKey } from '../services/geminiService';
 import type { AutoResult } from '../services/autoRphGenerate';
 import type { AutoRunState } from './AutoRphTodayCard';
 import SsemjDatabaseTab from './SsemjDatabaseTab';
-import { buildDbContent, findBankDoc } from '../services/dbEngine';
+import { buildDbContent, findBankDoc, findDailyRow } from '../services/dbEngine';
 import { engineOf } from '../services/autoRphGenerate';
 import { useActiveYear } from '../services/yearService';
 
@@ -73,7 +73,7 @@ const AutoRphCenter: React.FC<Props> = (p) => {
 
   const tabs: { id: CenterTab; label: string; icon: any }[] = [
     { id: 'JADUAL', label: '1. Jadual Waktu', icon: CalendarDays },
-    { id: 'DATABASE', label: '2. Database SSEMJ', icon: Database },
+    { id: 'DATABASE', label: '2. Database RPH2027', icon: Database },
     { id: 'RPT', label: '3. RPT (PDF/Word)', icon: FileSpreadsheet },
     { id: 'AUTO', label: '4. Auto-Jana RPH', icon: Bot },
     { id: 'PDPC', label: 'PdPC Tidak Dijalankan', icon: CalendarX },
@@ -457,14 +457,15 @@ const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, 
 
   const upcoming = useMemo(() => plannedOccurrences({ slots: timetable.slots, calendar, settings, mode: 'AUTO_24J' }).map(o => {
     const erph = findExisting(erphs, user.id, o);
-    const plan = erph ? null : planLesson({
+    const daily = !erph && engine === 'DATABASE' ? findDailyRow(findBankDoc(bankDocs, o.slot.subject, o.slot.className), o.date, o.week, o.day) : null;
+    const plan = erph || daily ? null : planLesson({
       rpt: findRptDoc(rptDocs, o.slot.subject, o.slot.className), dskp: findDskpDoc(dskpDocs, o.slot.subject, o.slot.className),
       week: o.week, position: lessonPosition(timetable.slots, o.slot), lastSp: lastSpFor(erphs, user.id, o.slot, o.date),
     });
     const dbSrc = plan && engine === 'DATABASE'
       ? buildDbContent(findBankDoc(bankDocs, o.slot.subject, o.slot.className), { subject: o.slot.subject, title: plan.title, sk: plan.sk, sp: plan.sp, week: o.week, language: 'BM' }).source
       : null;
-    return { o, erph, plan, dbSrc };
+    return { o, erph, plan, dbSrc, daily };
   }), [timetable.slots, calendar, settings, erphs, rptDocs, dskpDocs, bankDocs, user.id, engine]);
 
   const checks = [
@@ -473,7 +474,7 @@ const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, 
     { ok: rptDocs.length > 0, t: `RPT dimuat naik (${rptDocs.length})` },
     { ok: dskpDocs.length > 0, t: `DSKP dalam pangkalan data (${dskpDocs.length})` },
     engine === 'DATABASE'
-      ? { ok: bankDocs.length > 0, t: bankDocs.length ? `Bank RPH SSEMJ (${bankDocs.length} subjek/tingkatan)` : 'Bank RPH belum ada — templat ayat tetap akan digunakan (tab 2)' }
+      ? { ok: bankDocs.length > 0, t: bankDocs.length ? `Database RPH2027 (${bankDocs.length} subjek/tingkatan)` : 'Bank RPH belum ada — templat ayat tetap akan digunakan (tab 2)' }
       : { ok: hasKey, t: hasKey ? 'Kunci API Gemini ditetapkan' : 'Kunci API Gemini belum ditetapkan (Tetapan)' },
   ];
 
@@ -494,12 +495,12 @@ const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, 
           <div className="grid grid-cols-2 gap-2">
             <button type="button" onClick={() => update({ engine: 'DATABASE' })}
               className={`text-left p-3 rounded-2xl border-2 ${engine === 'DATABASE' ? 'border-emerald-500 bg-emerald-50' : 'border-slate-200 hover:border-slate-300'}`}>
-              <p className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5"><Database size={15} className="text-emerald-600" />Database SSEMJ</p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Disyorkan • tanpa AI • RPT + Bank RPH</p>
+              <p className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5"><Database size={15} className="text-emerald-600" />Option B: Database RPH2027</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">Disyorkan • RPH siap ikut tarikh • tanpa AI</p>
             </button>
             <button type="button" onClick={() => update({ engine: 'GEMINI' })}
               className={`text-left p-3 rounded-2xl border-2 ${engine === 'GEMINI' ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'}`}>
-              <p className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5"><Sparkles size={15} className="text-indigo-600" />Gemini AI</p>
+              <p className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5"><Sparkles size={15} className="text-indigo-600" />Option A: Jana AI</p>
               <p className="text-[11px] text-slate-500 mt-0.5">AI tulis aktiviti &amp; refleksi</p>
             </button>
           </div>
@@ -555,15 +556,15 @@ const AutoTab: React.FC<Props> = ({ user, timetable, onSaveTimetable, calendar, 
       </div>
 
       <div className={card}>
-        <h2 className="font-extrabold text-slate-900 mb-3">Kelas dalam tempoh {weekly ? 'jana mingguan' : `${settings.leadHours} jam akan datang`} <span className="text-xs font-bold text-slate-400">• {engine === 'DATABASE' ? 'Database SSEMJ' : 'Gemini AI'}{activeYear ? ` • ${activeYear}` : ''}</span></h2>
+        <h2 className="font-extrabold text-slate-900 mb-3">Kelas dalam tempoh {weekly ? 'jana mingguan' : `${settings.leadHours} jam akan datang`} <span className="text-xs font-bold text-slate-400">• {engine === 'DATABASE' ? 'Option B: Database RPH2027' : 'Option A: Jana AI'}{activeYear ? ` • ${activeYear}` : ''}</span></h2>
         {upcoming.length === 0 ? <p className="text-sm text-slate-500">Tiada kelas.</p> : (
           <div className="divide-y divide-slate-100">
-            {upcoming.map(({ o, erph, plan, dbSrc }) => (
+            {upcoming.map(({ o, erph, plan, dbSrc, daily }) => (
               <div key={o.slot.id + o.date} className="py-2.5 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-slate-900">{o.day} {o.date.split('-').reverse().join('/')} • {formatTime(o.slot.startTime)} • {o.slot.subject} <span className="font-normal text-slate-500">{o.slot.classTitle || o.slot.className}</span></p>
                   <p className="text-[11px] text-slate-500 truncate">
-                    {o.holiday ? `Cuti: ${o.holiday}` : erph ? `RPH sedia (${erph.autoGenerated ? (erph.generatedEngine === 'DATABASE' ? 'Database' : 'AI') : 'manual'}): ${erph.sp || erph.sk || erph.title}` : plan ? `Akan dijana dari ${plan.source}${dbSrc ? (dbSrc === 'BANK' ? ' + Bank RPH' : ' + templat (tiada dalam Bank RPH)') : ''}: ${plan.sp || plan.sk}` : '⚠ Tiada isi RPT/DSKP untuk minggu ini (cuti / peperiksaan / tiada RPT) — akan dilangkau'}
+                    {o.holiday ? `Cuti: ${o.holiday}` : erph ? `RPH sedia (${erph.autoGenerated ? (erph.generatedEngine === 'DATABASE' ? 'Database' : 'AI') : 'manual'}): ${erph.sp || erph.sk || erph.title}` : daily ? `Akan diisi dari Database RPH2027 (${daily.day} ${daily.date}): ${daily.sp}` : plan ? `Akan dijana dari ${plan.source}${dbSrc ? (dbSrc === 'BANK' ? ' + Bank RPH' : ' + templat (tiada dalam Bank RPH)') : ''}: ${plan.sp || plan.sk}` : '⚠ Tiada isi RPT/DSKP untuk minggu ini (cuti / peperiksaan / tiada RPT) — akan dilangkau'}
                   </p>
                 </div>
                 {erph ? <button onClick={() => onOpenErph(erph)} className="shrink-0 text-xs font-bold text-emerald-700 px-2.5 py-1 rounded-lg bg-emerald-50">Buka</button>

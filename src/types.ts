@@ -293,6 +293,12 @@ export interface BankRphRow {
   activities: string;     // aktiviti bernombor "1. Murid ..."
   bbm?: string;
   reflection?: string;    // templat refleksi, cth "___/___ orang murid dapat ..."
+  // RPH lengkap harian (import .docx "RPH lengkap SSEMJ 2027") — padanan ikut tarikh
+  date?: string;          // yyyy-mm-dd
+  day?: string;           // "Isnin"
+  kompetensi?: string;
+  karakter?: string;      // Pembentukan Karakter
+  strategi?: string;      // Strategi PdP
 }
 
 export interface BankRphDocument {
