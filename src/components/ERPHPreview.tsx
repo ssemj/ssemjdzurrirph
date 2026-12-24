@@ -9,6 +9,7 @@ import { useBranding } from '../services/brandingService';
 import { fmtDateTime } from '../services/observationService';
 import { printPdfBlob, saveBlob } from '../services/pdfOutput';
 import { subjectLanguage } from '../services/geminiService';
+import { isKP2027, plainTagged } from '../services/kp2027';
 const isIslamSubject = (s?: string) => subjectLanguage(s) === 'JAWI';
 
 interface ERPHPreviewProps {
@@ -120,6 +121,7 @@ const ERPHPreview: React.FC<ERPHPreviewProps> = ({ erphs, onBack, onSubmit, hide
     <div ref={printRef} className={`flex-1 p-6 md:p-12 space-y-12 bg-slate-50/30 custom-scrollbar print:p-0 print:bg-white print:overflow-visible ${hideModal ? 'bg-white h-auto overflow-visible' : 'overflow-y-auto'}`}>
       {erphs.map((erph, idx) => {
         const isPendidikanIslam = isIslamSubject(erph.subject);
+        const kp = isKP2027(erph.className);   // Tingkatan 1 → templat KP2027
         const labels = getLabels(isPendidikanIslam);
         
         return (
@@ -140,6 +142,7 @@ const ERPHPreview: React.FC<ERPHPreviewProps> = ({ erphs, onBack, onSubmit, hide
               <h2 className={`text-base sm:text-lg font-bold text-slate-700 uppercase mt-1 ${isPendidikanIslam ? 'font-jawi text-xl sm:text-2xl' : ''}`}>
                 {labels.rphTitle} (M{erph.week})
               </h2>
+              {kp && <p className="text-[11px] sm:text-xs font-semibold text-slate-500 mt-0.5">Kurikulum Persekolahan 2027 (KP2027) • Tingkatan 1</p>}
             </div>
           </div>
 
@@ -172,12 +175,18 @@ const ERPHPreview: React.FC<ERPHPreviewProps> = ({ erphs, onBack, onSubmit, hide
                 </td>
                 <td className="p-3 font-semibold uppercase text-slate-800">{formatTime(erph.startTime)} - {formatTime(erph.endTime)}</td>
               </tr>
+              {kp ? (<>
+                <tr className="border-b border-slate-200 bg-slate-800"><td colSpan={4} className="px-3 py-2 text-[11px] font-black uppercase tracking-widest text-white">A. Kandungan Kurikulum</td></tr>
+                <tr className="border-b border-slate-200"><td className="p-3 font-bold bg-slate-50 uppercase text-slate-500 align-top">Bidang Pembelajaran</td><td colSpan={3} className="p-3 font-semibold leading-relaxed text-slate-800 uppercase">{String(erph.field || '').split(' | ').join(' / ')}</td></tr>
+                <tr className="border-b border-slate-200"><td className="p-3 font-bold bg-slate-50 uppercase text-slate-500 align-top">Subbidang Pembelajaran</td><td colSpan={3} className="p-3 font-semibold leading-relaxed text-slate-800 uppercase">{erph.title}</td></tr>
+              </>) : (
               <tr className="border-b border-slate-200">
                 <td className={`p-3 font-bold bg-slate-50 uppercase text-slate-500 ${isPendidikanIslam ? 'font-jawi text-lg' : ''}`}>
                   {labels.themeTitle}
                 </td>
                 <td colSpan={3} className="p-3 font-semibold uppercase leading-relaxed text-slate-800">{[String(erph.field || '').split(' | ').join(' / '), erph.title].filter(Boolean).join(' / ')}</td>
               </tr>
+              )}
               <tr className="border-b border-slate-200">
                 <td className={`p-3 font-bold bg-slate-50 uppercase text-slate-500 ${isPendidikanIslam ? 'font-jawi text-lg' : ''}`}>
                   {labels.sk}
@@ -190,6 +199,13 @@ const ERPHPreview: React.FC<ERPHPreviewProps> = ({ erphs, onBack, onSubmit, hide
                 </td>
                 <td colSpan={3} className="p-3 font-semibold uppercase leading-relaxed text-slate-800">{erph.sp}</td>
               </tr>
+              {kp && (<>
+                <tr className="border-b border-slate-200 bg-slate-800"><td colSpan={4} className="px-3 py-2 text-[11px] font-black uppercase tracking-widest text-white">B. Kompetensi &amp; Pembentukan Karakter</td></tr>
+                <tr className="border-b border-slate-200"><td className="p-3 font-bold bg-slate-50 uppercase text-slate-500 align-top">Kompetensi</td><td colSpan={3} className="p-3 font-semibold leading-relaxed text-slate-800 whitespace-pre-wrap font-medium">{plainTagged(erph.kompetensi)}</td></tr>
+                <tr className="border-b border-slate-200"><td className="p-3 font-bold bg-slate-50 uppercase text-slate-500 align-top">Pembentukan Karakter</td><td colSpan={3} className="p-3 font-semibold leading-relaxed text-slate-800 whitespace-pre-wrap font-medium">{plainTagged(erph.karakter)}</td></tr>
+                <tr className="border-b border-slate-200 bg-slate-800"><td colSpan={4} className="px-3 py-2 text-[11px] font-black uppercase tracking-widest text-white">C. Pelaksanaan PdP</td></tr>
+                <tr className="border-b border-slate-200"><td className="p-3 font-bold bg-slate-50 uppercase text-slate-500 align-top">Strategi PdP</td><td colSpan={3} className="p-3 font-semibold leading-relaxed text-slate-800 ">{erph.strategi}</td></tr>
+              </>)}
               <tr className="border-b border-slate-200">
                 <td className={`p-3 font-bold bg-slate-50 uppercase align-top text-slate-500 ${isPendidikanIslam ? 'font-jawi text-lg' : ''}`}>
                   {labels.objective}

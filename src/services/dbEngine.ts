@@ -46,6 +46,7 @@ export function dailyContent(r: BankRphRow, enrolment?: number): DbContent {
   return {
     objective: r.objective || '', activities: r.activities || '', bbm: r.bbm || '',
     reflection: fillEnrolment(r.reflection || '', enrolment),
+    kompetensi: r.kompetensi, karakter: r.karakter, strategi: r.strategi,
     source: 'BANK', matchedBy: r.date ? `RPH ${r.day || ''} ${r.date}`.replace(/\s+/g, ' ') : `M${r.week} ${r.day || ''}`.trim(),
   };
 }
@@ -70,6 +71,7 @@ export interface DbContent {
   reflection: string;
   source: 'BANK' | 'TEMPLAT';
   matchedBy?: string;      // "SP 1.1.2" / "SK 1.1" / "Minggu 5"
+  kompetensi?: string; karakter?: string; strategi?: string;   // templat KP2027 (Tingkatan 1)
 }
 
 /** Baris Bank RPH yang sepadan: SP (kod tepat) → SK → Minggu. */
@@ -190,6 +192,7 @@ export function buildDbContent(bank: BankRphDocument | null, p: DbPlanInput): Db
     reflection: fillEnrolment(base.reflection || tpl.reflection, p.enrolment),
     source: rows.length ? 'BANK' : 'TEMPLAT',
     matchedBy: by || undefined,
+    kompetensi: rows[0]?.kompetensi, karakter: rows[0]?.karakter, strategi: rows[0]?.strategi,
   };
 }
 
@@ -206,6 +209,9 @@ const ALIASES: Record<string, string[]> = {
   activities: ['AKTIVITI', 'AKTIVITI PDP', 'AKTIVITI PDPC', 'ACTIVITIES', 'ACTIVITY'],
   bbm: ['BBM', 'BAHAN BANTU MENGAJAR', 'TEACHING AIDS', 'BBB'],
   reflection: ['REFLEKSI', 'REFLECTION', 'IMPAK'],
+  kompetensi: ['KOMPETENSI'],
+  karakter: ['PEMBENTUKAN KARAKTER', 'KARAKTER'],
+  strategi: ['STRATEGI', 'STRATEGI PDP', 'STRATEGI PDPC'],
 };
 const pick = (row: Record<string, any>, key: string) => {
   for (const k of Object.keys(row)) if (ALIASES[key].includes(k.trim().toUpperCase())) return String(row[k] ?? '').replace(/\r/g, '').trim();
@@ -229,6 +235,9 @@ export function parseBankTable(objects: Record<string, any>[], defaults: { subje
       ...(wk > 0 ? { week: wk } : {}),
       title: pick(o, 'title'), field: pick(o, 'field'), sk, sp, objective, activities,
       bbm: pick(o, 'bbm'), reflection: pick(o, 'reflection'),
+      ...(pick(o, 'kompetensi') ? { kompetensi: pick(o, 'kompetensi') } : {}),
+      ...(pick(o, 'karakter') ? { karakter: pick(o, 'karakter') } : {}),
+      ...(pick(o, 'strategi') ? { strategi: pick(o, 'strategi') } : {}),
     };
     const key = `${norm(subject)}|${normForm(form)}`;
     if (!groups.has(key)) groups.set(key, { subject: subject.trim(), form, rows: [] });
@@ -238,5 +247,5 @@ export function parseBankTable(objects: Record<string, any>[], defaults: { subje
 }
 
 /** Lajur templat Excel (Bank RPH & RPT). */
-export const BANK_COLUMNS = ['SUBJEK', 'TINGKATAN', 'MINGGU', 'TAJUK', 'BIDANG', 'SK', 'SP', 'OBJEKTIF', 'AKTIVITI', 'BBM', 'REFLEKSI'];
+export const BANK_COLUMNS = ['SUBJEK', 'TINGKATAN', 'MINGGU', 'TAJUK', 'BIDANG', 'SK', 'SP', 'OBJEKTIF', 'AKTIVITI', 'BBM', 'REFLEKSI', 'KOMPETENSI', 'PEMBENTUKAN KARAKTER', 'STRATEGI'];
 export const RPT_COLUMNS = ['SUBJEK', 'TINGKATAN', 'MINGGU', 'MINGGU AKHIR', 'TAJUK', 'BIDANG', 'SK', 'SP', 'OBJEKTIF', 'CATATAN'];

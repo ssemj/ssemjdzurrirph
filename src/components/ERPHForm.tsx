@@ -3,6 +3,7 @@ import SearchSelect from './SearchSelect';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, ERPHData, ERPHStatus, MasterData, ScheduleSlot, DskpDocument, RptDocument, BankRphDocument, PdpcException } from '../types';
+import { isKP2027, KOMPETENSI, KARAKTER, STRATEGI, splitTagged, joinTagged, defaultKp } from '../services/kp2027';
 import { buildDbContent, dailyCore, dailyContent, findBankDoc, findDailyRow } from '../services/dbEngine';
 import { planLesson, lessonPosition, findRptDoc, findDskpDoc, lastSpFor, normDay, isFutureWeek, exceptionFor, enrolmentFor } from '../services/autoRphCore';
 import { applyAttendance, attendanceLabel } from '../services/geminiService';
@@ -443,6 +444,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       setFormData(prev => ({
         ...prev,
         language: effectiveLanguage(formData.subject, formData.language),   // PI → JAWI, English → BI
+        ...(isKP2027(prev.className) && !prev.kompetensi ? defaultKp(Number(prev.week) || 1) : {}),
         objective: out.objective,
         activities: out.activities,
         reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : out.reflection,
@@ -483,6 +485,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
           ...prev, language: lang,
           field: joinField(curTema, daily.field || curBidang || ''), title: daily.title || prev.title,
           sk: sks.join('; '), sp: sps.join('; '), core: dailyCore(daily) || prev.core,
+          kompetensi: daily.kompetensi || prev.kompetensi, karakter: daily.karakter || prev.karakter, strategi: daily.strategi || prev.strategi,
           objective: c.objective, activities: c.activities, bbm: 'Lain-lain (nyatakan)',
           reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : applyAttendance(c.reflection, lang, prev.attendance, enrolment || undefined),
         }));
@@ -529,6 +532,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       });
       setFormData(prev => ({
         ...prev, language: lang, objective: c.objective, activities: c.activities,
+        ...(isKP2027(prev.className) ? { kompetensi: c.kompetensi || prev.kompetensi || defaultKp(Number(prev.week) || 1).kompetensi, karakter: c.karakter || prev.karakter || defaultKp(Number(prev.week) || 1).karakter, strategi: c.strategi || prev.strategi || defaultKp(Number(prev.week) || 1).strategi } : {}),
         reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : c.reflection, bbm: 'Lain-lain (nyatakan)',
       }));
       setCustomBbm(c.bbm);
@@ -558,6 +562,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       if (token !== genTokenRef.current) return;   // telah dihentikan
       setFormData(prev => ({
         ...prev, language: effectiveLanguage(formData.subject, formData.language),
+        ...(isKP2027(prev.className) && !prev.kompetensi ? defaultKp(Number(prev.week) || 1) : {}),
         objective: out.objective, activities: out.activities, reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : out.reflection, bbm: 'Lain-lain (nyatakan)',
       }));
       setCustomBbm(out.bbm);
@@ -637,6 +642,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       bbm: finalBbmValue,
       status: ERPHStatus.SELESAI,
       attendance: formData.attendance ?? '', enrolment: enrolment || undefined, pdpcExceptionId: pdpcExc?.id,
+      ...(isKP2027(formData.className) ? { kompetensi: formData.kompetensi || '', karakter: formData.karakter || '', strategi: formData.strategi || '' } : {}),
     };
     onSave(fullData);
   };
@@ -667,6 +673,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       bbm: finalBbmValue,
       status: ERPHStatus.DRAFT,
       attendance: formData.attendance ?? '', enrolment: enrolment || undefined, pdpcExceptionId: pdpcExc?.id,
+      ...(isKP2027(formData.className) ? { kompetensi: formData.kompetensi || '', karakter: formData.karakter || '', strategi: formData.strategi || '' } : {}),
     };
     onSave(fullData);
     
@@ -899,12 +906,12 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                </div>
                )}
                <div className="space-y-1.5">
-                <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Layers size={12}/> {availableThemes.length > 0 ? 'Bidang / Skill' : labels.field}</label>
+                <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Layers size={12}/> {isKP2027(formData.className) ? 'Bidang Pembelajaran' : availableThemes.length > 0 ? 'Bidang / Skill' : labels.field}</label>
                 <SearchSelect className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
                   value={curBidang} placeholder="Pilih Bidang" options={availableFields} onChange={v => handleFieldChange('field', joinField(curTema, v))} />
                </div>
                <div className="space-y-1.5">
-                <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Edit3 size={12}/> {labels.pdpTitle}</label>
+                <label className={`text-[9px] font-black text-slate-400 uppercase ml-1 tracking-widest flex items-center gap-2 ${isPendidikanIslam ? 'font-jawi text-lg flex-row-reverse' : ''}`}><Edit3 size={12}/> {isKP2027(formData.className) ? 'Subbidang Pembelajaran' : labels.pdpTitle}</label>
                 <SearchSelect className="w-full p-3 bg-white border border-slate-200 rounded-xl font-bold text-xs outline-none" disabled={!formData.className}
                   value={String(formData.title ?? '')} placeholder="Pilih Tajuk"
                   options={isPengurusan ? MGMT_TAJUK.map((t, i) => ({ value: t, label: `${i + 1}) ${t}` })) : availableTitles}
@@ -996,11 +1003,48 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
                </div>
             </div>
 
+            {isKP2027(formData.className) && (
+              <div className="p-4 sm:p-5 rounded-2xl border border-violet-200 bg-violet-50/50 space-y-4" dir="ltr">
+                <p className="text-[10px] font-black uppercase tracking-widest text-violet-700">B. Kompetensi &amp; Pembentukan Karakter • C. Strategi PdP <span className="font-bold text-violet-400">(Templat KP2027 — Tingkatan 1)</span></p>
+                <div className="grid md:grid-cols-2 gap-4">
+                  {([['kompetensi', 'Kompetensi', KOMPETENSI, '◆'], ['karakter', 'Pembentukan Karakter', KARAKTER, '★']] as const).map(([key, lbl, list, mark]) => {
+                    const cur = splitTagged(formData[key] as string);
+                    const opts = cur.tag && !list.some(x => x.tag === cur.tag) ? [cur.tag, ...list.map(x => x.tag)] : list.map(x => x.tag);
+                    return (
+                      <div key={key} className="space-y-1.5">
+                        <label className="text-[9px] font-black text-violet-600 uppercase ml-1 tracking-widest">{lbl}</label>
+                        <select className="w-full p-3 bg-white border border-violet-200 rounded-xl font-bold text-xs outline-none" value={cur.tag}
+                          onChange={e => { const v = e.target.value; const tag = v === '__CUSTOM__' ? (window.prompt(`Taip ${lbl}:`) || '').trim() : v; if (v === '__CUSTOM__' && !tag) return; setFormData(prev => {
+                            const old = splitTagged(prev[key] as string);
+                            const keepDesc = old.desc && !list.some(x => x.desc === old.desc) ? old.desc : (list.find(x => x.tag === tag)?.desc || old.desc);
+                            return { ...prev, [key]: joinTagged(tag, keepDesc, mark) };
+                          }); }}>
+                          <option value="">Pilih {lbl}</option>
+                          {opts.map(t => <option key={t} value={t}>{t}</option>)}
+                          <option value="__CUSTOM__">✎ Taip sendiri...</option>
+                        </select>
+                        <textarea rows={2} className="w-full p-3 bg-white border border-violet-100 rounded-xl text-xs outline-none" placeholder={`Huraian ${lbl.toLowerCase()} (cth: Murid boleh ...)`}
+                          value={cur.desc} onChange={e => setFormData(prev => ({ ...prev, [key]: joinTagged(splitTagged(prev[key] as string).tag, e.target.value, mark) }))} />
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[9px] font-black text-violet-600 uppercase ml-1 tracking-widest">Strategi PdP</label>
+                  <input list="kp2027-strategi" className="w-full p-3 bg-white border border-violet-200 rounded-xl font-bold text-xs outline-none" placeholder="Pilih atau taip strategi PdP"
+                    value={formData.strategi || ''} onChange={e => setFormData(prev => ({ ...prev, strategi: e.target.value }))} />
+                  <datalist id="kp2027-strategi">{STRATEGI.map(x => <option key={x} value={x} />)}</datalist>
+                </div>
+              </div>
+            )}
+
             <div className="p-4 bg-blue-600 text-white rounded-2xl shadow-lg flex flex-col sm:flex-row items-start sm:items-center gap-4">
               <div className="bg-white/20 p-2 rounded-lg hidden sm:block"><Info size={16} /></div>
               <div className="flex-1">
-                <p className={`text-[8px] font-black uppercase tracking-widest text-blue-100 ${isPendidikanIslam ? 'font-jawi text-lg text-right' : ''}`}>{labels.core}</p>
-                <p className={`text-xs sm:text-sm font-black italic ${isPendidikanIslam ? 'text-right' : ''}`}>{formData.core || "Sila lengkapkan pilihan SP..."}</p>
+                <p className={`text-[8px] font-black uppercase tracking-widest text-blue-100 ${isPendidikanIslam ? 'font-jawi text-lg text-right' : ''}`}>{isKP2027(formData.className) ? 'Templat KP2027 • Tingkatan 1' : labels.core}</p>
+                <p className={`text-xs sm:text-sm font-black italic ${isPendidikanIslam ? 'text-right' : ''}`}>{isKP2027(formData.className)
+                  ? ([splitTagged(formData.kompetensi).tag, splitTagged(formData.karakter).tag, formData.strategi].filter(Boolean).join(' • ') || 'Pilih Kompetensi, Karakter & Strategi di bawah')
+                  : (formData.core || "Sila lengkapkan pilihan SP...")}</p>
               </div>
               <div className="flex flex-wrap gap-2 w-full sm:w-auto">
                 <button

@@ -143,7 +143,11 @@ export interface ERPHData {
   attendance?: number | string;
   enrolment?: number;
   sharedFrom?: string;      // nama guru yang berkongsi
-  pdpcExceptionId?: string; // PdPC ditunda (kursus, MC, dll)   // Isnin ini telah dihantar bersama hantaran minggu sebelumnya (Isnin→Isnin)
+  pdpcExceptionId?: string;
+  // Templat KP2027 (Tingkatan 1): B. Kompetensi & Pembentukan Karakter, C. Strategi PdP
+  kompetensi?: string;
+  karakter?: string;
+  strategi?: string; // PdPC ditunda (kursus, MC, dll)   // Isnin ini telah dihantar bersama hantaran minggu sebelumnya (Isnin→Isnin)
 }
 
 export interface ReviewerProfile {

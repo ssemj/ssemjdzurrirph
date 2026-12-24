@@ -10,6 +10,7 @@ import { jsPDF } from 'jspdf';
 import { ERPHData, ERPHStatus } from '../types';
 import { formatDate, formatTime } from '../constants';
 import { getBranding, loadBranding } from './brandingService';
+import { isKP2027, plainTagged } from './kp2027';
 
 export const LOGO_URL = 'https://lh3.googleusercontent.com/d/1tyJ5QLBbqarYBYAzkFmPJ7ZBZ0fYp97u';
 const DAYS = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
@@ -70,7 +71,7 @@ function shrinkImage(dataUrl: string, maxW: number): Promise<string> {
 // ------------------------------------------------------------
 // Aksara yang tidak disokong fon PDF standard (WinAnsi): selain Latin asas/Latin-1/Latin Extended & tanda baca biasa
 const UNSUPPORTED = /[^\u0000-ɏ‐-‧‰-›€™←-⇿•]/;
-const TEXT_FIELDS: (keyof ERPHData)[] = ['teacherName', 'subject', 'className', 'classTitle', 'field', 'title', 'sk', 'sp', 'objective', 'activities', 'bbm', 'reflection', 'observationComment', 'reviewComment'];
+const TEXT_FIELDS: (keyof ERPHData)[] = ['teacherName', 'subject', 'className', 'classTitle', 'field', 'title', 'sk', 'sp', 'objective', 'activities', 'bbm', 'reflection', 'observationComment', 'reviewComment', 'kompetensi', 'karakter', 'strategi'];
 
 export function needsImageFallback(e: ERPHData): boolean {
   if (/pendidikan\s*islam|اسلام/i.test(String(e.subject || '')) || e.language === 'JAWI') return true;
@@ -151,13 +152,24 @@ function drawRow(pdf: jsPDF, cells: Cell[], cur: Cursor, onNewPage: () => void) 
   }
 }
 
+/** Jalur tajuk bahagian (templat KP2027): "A. KANDUNGAN KURIKULUM" */
+function drawSection(pdf: jsPDF, text: string, cur: Cursor, onNewPage: () => void) {
+  if (cur.y + 7 + LH * 2 > PAGE_H - M - 6) onNewPage();
+  pdf.setFillColor(30, 41, 59); pdf.rect(M, cur.y, CONTENT_W, 6.5, 'F');
+  pdf.setFont('helvetica', 'bold'); pdf.setFontSize(8); pdf.setTextColor(255, 255, 255);
+  pdf.text(text, M + PAD, cur.y + 4.4);
+  pdf.setTextColor(...C_TEXT);
+  cur.y += 6.5;
+}
+
 // ------------------------------------------------------------
 // Halaman RPH (vektor)
 // ------------------------------------------------------------
 export function drawRphPage(pdf: jsPDF, e: ERPHData, logo: string | null, first: boolean) {
   if (!first) pdf.addPage();
   const cur: Cursor = { y: 0 };
-  const title = `Rancangan Pengajaran Harian (M${e.week})`;
+  const kp = isKP2027(e.className);   // Tingkatan 1 → templat KP2027
+  const title = `Rancangan Pengajaran Harian (M${e.week})${kp ? ' - KP2027' : ''}`;
   drawHeader(pdf, title, logo, cur);
   const newPage = () => { pdf.addPage(); drawHeader(pdf, `${title} - sambungan`, logo, cur); };
 
@@ -175,9 +187,22 @@ export function drawRphPage(pdf: jsPDF, e: ERPHData, logo: string | null, first:
     { text: 'TARIKH / HARI', label: true, w: LABEL_W }, { text: `${formatDate(e.date)} (${day})`, w: half + 6, bold: true, upper: true },
     { text: 'MASA', label: true, w: 20 }, { text: `${formatTime(e.startTime)} - ${formatTime(e.endTime)}`, w: half, bold: true },
   ], cur, newPage);
-  drawRow(pdf, [{ text: 'TEMA / BIDANG / TAJUK', label: true, w: LABEL_W }, { text: [String(e.field || '').split(' | ').join(' / '), e.title].filter(Boolean).join(' / '), w: V, bold: true, upper: true }], cur, newPage);
+  if (kp) {
+    drawSection(pdf, 'A. KANDUNGAN KURIKULUM', cur, newPage);
+    drawRow(pdf, [{ text: 'BIDANG PEMBELAJARAN', label: true, w: LABEL_W }, { text: String(e.field || '').split(' | ').join(' / '), w: V, bold: true, upper: true }], cur, newPage);
+    drawRow(pdf, [{ text: 'SUBBIDANG PEMBELAJARAN', label: true, w: LABEL_W }, { text: e.title, w: V, bold: true, upper: true }], cur, newPage);
+  } else {
+    drawRow(pdf, [{ text: 'TEMA / BIDANG / TAJUK', label: true, w: LABEL_W }, { text: [String(e.field || '').split(' | ').join(' / '), e.title].filter(Boolean).join(' / '), w: V, bold: true, upper: true }], cur, newPage);
+  }
   drawRow(pdf, [{ text: 'STANDARD KANDUNGAN', label: true, w: LABEL_W }, { text: e.sk, w: V, bold: true, upper: true }], cur, newPage);
   drawRow(pdf, [{ text: 'STANDARD PEMBELAJARAN', label: true, w: LABEL_W }, { text: e.sp, w: V, bold: true, upper: true }], cur, newPage);
+  if (kp) {
+    drawSection(pdf, 'B. KOMPETENSI & PEMBENTUKAN KARAKTER', cur, newPage);
+    drawRow(pdf, [{ text: 'KOMPETENSI', label: true, w: LABEL_W }, { text: plainTagged(e.kompetensi), w: V }], cur, newPage);
+    drawRow(pdf, [{ text: 'PEMBENTUKAN KARAKTER', label: true, w: LABEL_W }, { text: plainTagged(e.karakter), w: V }], cur, newPage);
+    drawSection(pdf, 'C. PELAKSANAAN PdP', cur, newPage);
+    drawRow(pdf, [{ text: 'STRATEGI PDP', label: true, w: LABEL_W }, { text: e.strategi || '', w: V, bold: true }], cur, newPage);
+  }
   drawRow(pdf, [{ text: 'OBJEKTIF PDP', label: true, w: LABEL_W }, { text: e.objective, w: V }], cur, newPage);
   drawRow(pdf, [{ text: 'AKTIVITI PDP', label: true, w: LABEL_W }, { text: e.activities, w: V }], cur, newPage);
   drawRow(pdf, [{ text: 'BAHAN BANTU MENGAJAR', label: true, w: LABEL_W }, { text: e.bbm, w: V }], cur, newPage);
