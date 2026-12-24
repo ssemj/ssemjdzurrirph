@@ -476,8 +476,9 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       const daily = findDailyRow(findBankDoc(bankDocs, formData.subject, formData.className), formData.date, Number(formData.week) || null, formData.day);
       if (daily) {
         const allSps = Object.values(formOpts.skIndex).flatMap(m => Object.keys(m || {}));
-        const sps = String(daily.sp || '').split(/\s*;\s*/).filter(Boolean).map(sp => matchOpt(allSps, sp));
-        const sks = String(daily.sk || '').split(/\s*;\s*/).filter(Boolean).map(sk => matchOpt(formOpts.sks, sk));
+        const raw = effectiveLanguage(formData.subject, formData.language) === 'JAWI';   // PI: kekalkan teks Jawi dari Database
+        const sps = String(daily.sp || '').split(/\s*[;؛]\s*/).filter(Boolean).map(sp => raw ? sp : matchOpt(allSps, sp));
+        const sks = String(daily.sk || '').split(/\s*[;؛]\s*/).filter(Boolean).map(sk => raw ? sk : matchOpt(formOpts.sks, sk));
         const lang = effectiveLanguage(formData.subject, formData.language);
         const c = dailyContent(daily, enrolment || undefined);
         setSelectedSKs(sks); setSelectedSPs(sps);
@@ -514,8 +515,9 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
 
     // Padankan teks RPT dengan pilihan dropdown DSKP (ikut nombor SK/SP)
     const allSps = Object.values(formOpts.skIndex).flatMap(m => Object.keys(m || {}));
-    const sps = plan.sp.split(/\s*;\s*/).filter(Boolean).map(sp => matchOpt(allSps, sp));
-    const sks = plan.sk.split(/\s*;\s*/).filter(Boolean).map(sk => matchOpt(formOpts.sks, sk));
+    const rawJ = effectiveLanguage(formData.subject, formData.language) === 'JAWI' && /[\u0600-\u06FF]/.test(plan.sp + plan.sk);   // RPT/Database Jawi → kekalkan
+    const sps = plan.sp.split(/\s*[;؛]\s*/).filter(Boolean).map(sp => rawJ ? sp : matchOpt(allSps, sp));
+    const sks = plan.sk.split(/\s*[;؛]\s*/).filter(Boolean).map(sk => rawJ ? sk : matchOpt(formOpts.sks, sk));
     sps.forEach(sp => { const owner = formOpts.sks.find(k => formOpts.skIndex[k]?.[sp] !== undefined); if (owner && !sks.includes(owner)) sks.push(owner); });
     const dRow = dskp?.rows.find(r => sps.some(sp => codeOf(sp) && codeOf(r.sp) === codeOf(sp)));
     const title = (sks[0] && formOpts.skTitle?.[sks[0]]) || dRow?.title || plan.title;

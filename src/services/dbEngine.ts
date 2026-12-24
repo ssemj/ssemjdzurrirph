@@ -10,7 +10,7 @@ import { subjectKey } from './autoRphCore';
 
 const norm = (s?: string) => String(s || '').trim().toUpperCase().replace(/\s+/g, ' ');
 const normForm = (f?: string) => norm(f).replace(/^(TINGKATAN|TING\.?|TKT\.?|TAHUN|T)\s*/, '');
-const splitList = (s?: string) => String(s || '').split(/\s*(?:;|\n)\s*/).map(x => x.trim()).filter(Boolean);
+const splitList = (s?: string) => String(s || '').split(/\s*(?:;|؛|\n)\s*/).map(x => x.trim()).filter(Boolean);
 const code = (s?: string) => String(s || '').match(/^\s*(\d+(?:\.\d+)*)/)?.[1] || '';
 const uniq = (a: string[]) => Array.from(new Set(a.map(x => x.trim()).filter(Boolean)));
 /** Buang nombor kod di hadapan: "1.1.2 Menghasilkan ..." → "menghasilkan ..." */

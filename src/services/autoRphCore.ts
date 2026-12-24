@@ -116,7 +116,7 @@ export const findRptDoc = (docs: RptDocument[], subject?: string, form?: string)
 export const findDskpDoc = (docs: DskpDocument[], subject?: string, form?: string) =>
   docs.find(d => subjectKey(d.subject) === subjectKey(subject) && normForm(d.form) === normForm(form)) || null;
 
-const splitList = (s?: string) => String(s || '').split(/\s*(?:;|\n)\s*/).map(x => x.trim()).filter(Boolean);
+const splitList = (s?: string) => String(s || '').split(/\s*(?:;|؛|\n)\s*/).map(x => x.trim()).filter(Boolean);
 const uniq = (a: string[]) => Array.from(new Set(a.filter(Boolean)));
 const code = (s: string) => s.match(/^\s*(\d+(?:\.\d+)*)/)?.[1] || '';
 
