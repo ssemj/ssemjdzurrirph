@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { UserProfile, ERPHData, ERPHStatus, MasterData, ScheduleSlot, DskpDocument, RptDocument, BankRphDocument, PdpcException } from '../types';
 import { isKP2027, kpLists, STRATEGI, splitTagged, joinTagged, defaultKp } from '../services/kp2027';
 import { buildDbContent, dailyCore, dailyContent, findBankDoc, findDailyRow } from '../services/dbEngine';
-import { planLesson, lessonPosition, findRptDoc, findDskpDoc, lastSpFor, normDay, isFutureWeek, exceptionFor, enrolmentFor } from '../services/autoRphCore';
+import { planLesson, lessonPosition, findRptDoc, findDskpDoc, lastSpFor, normDay, isBundledNextMonday, exceptionFor, enrolmentFor } from '../services/autoRphCore';
 import { applyAttendance, attendanceLabel } from '../services/geminiService';
 import { reasonLabel } from '../services/pdpcService';
 import { generateErphContent, getGeminiKey, convertToJawi, subjectLanguage, effectiveLanguage, isManagementSubject, MGMT_SK, MGMT_TAJUK, MGMT_SP_FALLBACK, describeManagementSk } from '../services/geminiService';
@@ -409,7 +409,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
     setAutoMsg('⏹ Penjanaan dihentikan. Anda boleh isi sendiri atau tekan JANA AI untuk cuba semula.');
   };
   /** Minggu hadapan (cth Isnin depan dalam hantaran Isnin→Isnin): refleksi dikosongkan. */
-  const noReflection = isFutureWeek(String(formData.date || ''));
+  const noReflection = isBundledNextMonday(String(formData.date || ''));   // AI sahaja; Database sentiasa isi refleksi
 
   const handleBulkAiGenerate = async () => {
     if (!getGeminiKey()) { alert('Sila masukkan Kunci API Gemini di halaman Tetapan terlebih dahulu.'); return; }
@@ -487,10 +487,10 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
           sk: sks.join('; '), sp: sps.join('; '), core: dailyCore(daily) || prev.core,
           kompetensi: daily.kompetensi || prev.kompetensi, karakter: daily.karakter || prev.karakter, strategi: daily.strategi || prev.strategi,
           objective: c.objective, activities: c.activities, bbm: 'Lain-lain (nyatakan)',
-          reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : applyAttendance(c.reflection, lang, prev.attendance, enrolment || undefined),
+          reflection: pdpcExc ? pdpcExc.reflectionText : applyAttendance(c.reflection, lang, prev.attendance, enrolment || undefined),
         }));
         setCustomBbm(c.bbm);
-        setAutoMsg(`📚 Option B: RPH diisi dari Database RPH2027 (${c.matchedBy}). Sila semak, sunting jika perlu & tekan Simpan.${noReflection ? ' Refleksi dikosongkan (minggu hadapan).' : ''}`);
+        setAutoMsg(`📚 Option B: RPH diisi dari Database RPH2027 (${c.matchedBy}). Sila semak, sunting jika perlu & tekan Simpan.`);
         return;
       }
     }
@@ -533,7 +533,7 @@ const ERPHForm: React.FC<ERPHFormProps> = ({ user, onSave, onCancel, masterData,
       setFormData(prev => ({
         ...prev, language: lang, objective: c.objective, activities: c.activities,
         ...(isKP2027(prev.className) ? { kompetensi: c.kompetensi || prev.kompetensi || defaultKp(Number(prev.week) || 1, prev.subject).kompetensi, karakter: c.karakter || prev.karakter || defaultKp(Number(prev.week) || 1, prev.subject).karakter, strategi: c.strategi || prev.strategi || defaultKp(Number(prev.week) || 1, prev.subject).strategi } : {}),
-        reflection: pdpcExc ? pdpcExc.reflectionText : noReflection ? '' : c.reflection, bbm: 'Lain-lain (nyatakan)',
+        reflection: pdpcExc ? pdpcExc.reflectionText : applyAttendance(c.reflection, lang, prev.attendance, enrolment || undefined), bbm: 'Lain-lain (nyatakan)',
       }));
       setCustomBbm(c.bbm);
       setAutoMsg(c.source === 'BANK'

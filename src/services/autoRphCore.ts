@@ -235,6 +235,8 @@ export function lastSpFor(erphs: ERPHData[], teacherId: string, slot: ScheduleSl
 export const nextMondayStr = (date: string) => addDaysStr(mondayOfStr(date), 7);
 /** RPH minggu hadapan (cth Isnin depan) belum diajar → refleksi dikosongkan. */
 export const isFutureWeek = (date: string, todayMs = Date.now()) => !!date && date >= nextMondayStr(mytDateStr(todayMs));
+/** Isnin minggu hadapan yang dihantar bersama hantaran minggu ini (Isnin→Isnin) → refleksi diisi selepas PdP. */
+export const isBundledNextMonday = (date: string, todayMs = Date.now()) => !!date && date === nextMondayStr(mytDateStr(todayMs));
 /** Hari Khamis–Ahad → RPH Isnin minggu hadapan perlu disiapkan (hantaran Isnin ke Isnin). */
 export const needsNextMonday = (todayMs = Date.now()) => [0, 4, 5, 6].includes(new Date(todayMs + MYT_OFFSET_MS).getUTCDay());
 
